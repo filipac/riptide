@@ -123,8 +123,19 @@ struct CreatorTests {
         let dir = try makeContent(root)
         let s = try SourceSummary.scan(dir)
         #expect(s.isDirectory && s.name == "My Upload")
-        #expect(s.fileCount == 3 && s.totalSize == 126_148)
+        #expect(s.fileCount == 2 && s.totalSize == 120_000, "hidden files are left out by default")
         #expect(s.hiddenFiles == [".DS_Store"])
+        let all = try SourceSummary.scan(dir, includingHidden: true)
+        #expect(all.fileCount == 3 && all.totalSize == 126_148)
+        // The created torrent matches the scan: .DS_Store is skipped unless asked for.
+        var opts = TorrentSession.CreateOptions(source: dir, output: root.appendingPathComponent("skip.torrent"))
+        opts.format = .v1
+        try TorrentSession.createTorrent(opts)
+        #expect(try TorrentSession.readTorrentInfo(opts.output).fileCount == 2)
+        opts.skipHiddenFiles = false
+        opts.output = root.appendingPathComponent("all.torrent")
+        try TorrentSession.createTorrent(opts)
+        #expect(try TorrentSession.readTorrentInfo(opts.output).fileCount == 3)
         let single = try SourceSummary.scan(dir.appendingPathComponent("movie.mkv"))
         #expect(!single.isDirectory && single.fileSizes == [100_000] && single.hiddenFiles.isEmpty)
         #expect(throws: (any Error).self) { try SourceSummary.scan(root.appendingPathComponent("missing")) }
@@ -186,7 +197,7 @@ struct CreatorTests {
         o.format = TorrentFormat.v1.engineFormat
         o.pieceSize = 32 * 1024
         _ = try await TorrentCreation(o).run()
-        #expect(try TorrentSession.readTorrentInfo(o.output).totalSize == 126_148)
+        #expect(try TorrentSession.readTorrentInfo(o.output).totalSize == 120_000, ".DS_Store is skipped")
         let info = try #require(try Bencode.decode(Data(contentsOf: o.output))["info"])
         #expect(info["meta version"] == nil)
         #expect(info["private"] == nil || info["private"]?.int == 0)

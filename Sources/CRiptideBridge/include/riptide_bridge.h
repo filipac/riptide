@@ -272,6 +272,7 @@ typedef struct {
     int piece_size;                   /* 0 = automatic */
     bool is_private;
     int format;                       /* RT_CREATE_* */
+    bool skip_hidden;                 /* leave out files/folders whose name starts with "." (.DS_Store…) */
 } rt_create_params;
 typedef void (*rt_progress_cb)(void *ctx, int done, int total);
 /* Hashes the content (progress per piece, on the calling thread) and writes the .torrent.

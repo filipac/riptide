@@ -298,8 +298,8 @@ private struct CreateTorrentForm: View {
 
     private func hiddenFilesText(_ files: [String]) -> String {
         let names = files.prefix(2).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-        return "Includes \(files.count) hidden file\(files.count == 1 ? "" : "s") (\(names)\(files.count > 2 ? ", …" : "")). "
-            + "Many private trackers reject torrents with them; delete them first if they shouldn't be shared."
+        return "Leaves out \(files.count) hidden file\(files.count == 1 ? "" : "s") (\(names)\(files.count > 2 ? ", …" : "")), "
+            + "like qBittorrent: private trackers often reject torrents that contain them."
     }
 
     private func pieceText(_ size: Int) -> String {

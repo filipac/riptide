@@ -1,20 +1,21 @@
 import Foundation
 
 /// What a torrent made from `url` will contain, read the way libtorrent's `list_files` reads it:
-/// every regular file below the folder, hidden ones included.
+/// every regular file below the folder; hidden ones are left out unless `includingHidden`
+/// (matching `CreateOptions.skipHiddenFiles`).
 public struct SourceSummary: Sendable, Equatable {
     public let url: URL
     public let isDirectory: Bool
     public let fileSizes: [Int64]
     /// Paths (relative to the folder) of files whose name or folder starts with "." — .DS_Store and the like.
-    /// libtorrent doesn't skip them, and many private trackers reject torrents that contain them.
+    /// Many private trackers reject torrents that contain them, so creation skips them by default.
     public let hiddenFiles: [String]
 
     public var name: String { url.lastPathComponent }
     public var totalSize: Int64 { fileSizes.reduce(0, +) }
     public var fileCount: Int { fileSizes.count }
 
-    public static func scan(_ url: URL, fileManager: FileManager = .default) throws -> SourceSummary {
+    public static func scan(_ url: URL, includingHidden: Bool = false, fileManager: FileManager = .default) throws -> SourceSummary {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]
         let root = try url.resourceValues(forKeys: Set(keys))
         guard root.isDirectory == true else {
@@ -32,9 +33,10 @@ public struct SourceSummary: Sendable, Equatable {
             // Symlinks are followed, as libtorrent does without its `symlinks` flag.
             guard let v = try? item.resolvingSymlinksInPath().resourceValues(forKeys: Set(keys)), v.isRegularFile == true
             else { continue }
-            sizes.append(Int64(v.fileSize ?? 0))
             let relative = String(item.standardizedFileURL.path.dropFirst(prefix))
-            if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { hidden.append(relative) }
+            let isHidden = relative.split(separator: "/").contains(where: { $0.hasPrefix(".") })
+            if isHidden { hidden.append(relative) }
+            if !isHidden || includingHidden { sizes.append(Int64(v.fileSize ?? 0)) }
         }
         return SourceSummary(url: url, isDirectory: true, fileSizes: sizes, hiddenFiles: hidden.sorted())
     }

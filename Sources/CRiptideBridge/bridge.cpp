@@ -963,7 +963,16 @@ bool rt_create_torrent_ex(const rt_create_params *p, void *ctx, rt_progress_cb p
         lt::create_flags_t flags{};
         if (p->format == RT_CREATE_V1) flags |= lt::create_torrent::v1_only;
         if (p->format == RT_CREATE_V2) flags |= lt::create_torrent::v2_only;
-        lt::create_torrent t(lt::list_files(src.string(), flags), p->piece_size, flags);
+        std::string const root = src.string();
+        bool const skip_hidden = p->skip_hidden;
+        // The predicate sees every file and folder (a rejected folder isn't descended into). Never reject
+        // the chosen root itself, even if its own name starts with a dot.
+        auto const keep = [&](std::string const &path) {
+            if (!skip_hidden || path == root) return true;
+            std::string const name = fs::path(path).filename().string();
+            return name.empty() || name[0] != '.';
+        };
+        lt::create_torrent t(lt::list_files(root, keep, flags), p->piece_size, flags);
         for (int i = 0; i < p->tracker_count; ++i)
             if (p->trackers[i] && *p->trackers[i]) t.add_tracker(p->trackers[i], p->tracker_tiers ? p->tracker_tiers[i] : i);
         for (int i = 0; i < p->web_seed_count; ++i)

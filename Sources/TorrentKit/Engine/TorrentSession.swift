@@ -328,6 +328,8 @@ public final class TorrentSession: @unchecked Sendable {
         public var pieceSize = 0
         public var isPrivate = false
         public var format: Format = .hybrid
+        /// Leave out .DS_Store and other dot-files/folders (private trackers often reject them).
+        public var skipHiddenFiles = true
         public init(source: URL, output: URL) {
             self.source = source
             self.output = output
@@ -364,6 +366,7 @@ public final class TorrentSession: @unchecked Sendable {
                                             p.piece_size = Int32(o.pieceSize)
                                             p.is_private = o.isPrivate
                                             p.format = o.format.rawValue
+                                            p.skip_hidden = o.skipHiddenFiles
                                             return rt_create_torrent_ex(&p, Unmanaged.passUnretained(box).toOpaque(), { ctx, done, total in
                                                 guard let ctx else { return }
                                                 Unmanaged<Box<((Int, Int) -> Void)?>>.fromOpaque(ctx).takeUnretainedValue()
