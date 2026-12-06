@@ -72,6 +72,23 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   rows from full statuses changed ~all 74 rows every second and made the list flicker while scrolling
   (`RIPTIDE_DEBUG_ROWS=1` logs row churn). Progress bars are drawn in SwiftUI (`ProgressBar`), not NSProgressIndicator.
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.
+- **Tracker errors**: the tracker's own text ("Unregistered torrent") lives in `announce_infohash.message`; libtorrent's
+  `last_error` is only "tracker sent a failure message". Events carry URL + reason separately; `AppModel.trackerErrors`
+  (id → reason) is cleared by `trackerReply` events and drives the "Tracker errors" sidebar filter and row status.
+- **Statistics window** (`StatsView`, `TorrentKit/Library/Statistics.swift`): session counters come from libtorrent
+  `session_stats_alert` (payload/wire bytes, peers) every 2 s and are folded into `stats.json` (`AllTimeStats`).
+  Library totals sum per-torrent lifetime counters (they include Transmission history). Transmission's own
+  `stats.json` is shown read-only.
+- **List modes** (`@AppStorage("listMode")`): compact `Table`, detailed `List` rows, card `LazyVGrid`; ⌘1/⌘2/⌘3.
+  All share `TorrentRow`, `TorrentContextMenu`, `SortKey` and `model.sortOrder`, which persists (`sortKey`,
+  `sortAscending` defaults). Columns use `TableColumn(_:sortUsing: SortKey.x.natural)` so the first click sorts
+  descending (text/ETA/queue ascending). Double-click opens the inspector; Show in Finder is in the context menu.
+- **Download queue scope**: libtorrent gives finished torrents queue position −1; the UI only offers queue moves for
+  downloads and shows "–" for seeds.
+- **Menu bar mode** (`MenuBar.swift`): `MenuBarExtra(.window)` panel; `DockVisibility` switches the activation policy
+  to `.accessory` when no titled window is visible (prefs `menuBarEnabled`, `menuBarHideDock`, `menuBarSpeeds`),
+  opt-in Open at login via `SMAppService`. On macOS 27 menu bar items are drawn by MenuBarAgent, so they don't appear
+  in `CGWindowList`; the owner uses a menu bar manager that may hide new items.
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;
   Force Start → not auto-managed + resumed. Seed queue off by default (`active_seeds = -1`), so everything seeds.
   `active_tracker/dht/lsd_limit` raised so every torrent announces.
@@ -113,7 +130,8 @@ Mac behind a Ubiquiti EdgeRouter X, dual-stack. Ethernet `en8` (USB 2.5G LAN, de
 ## Verification hooks
 
 - `open riptide://connectivity/test` (Test Now), `riptide://connectivity/retry` (Retry listening),
-  `riptide://settings/<general|transfers|speed|network|identity>`.
+  `riptide://settings/<general|transfers|speed|network|identity>`, `riptide://stats`, `riptide://window/open|close`.
+- `RIPTIDE_DEBUG_ROWS=1` logs table row churn; `NSRunningApplication.activationPolicy` shows Dock vs menu-bar mode.
 - `RIPTIDE_PORTCHECK_HOST=portcheck.invalid` (e.g. `open --env …`) simulates the checker being down.
 - Screenshots: `swift scripts/window-id.swift Riptide` prints window IDs (id, width, height, title) for
   `screencapture -x -o -l <id> out.png`. Needs Screen Recording permission for the terminal (granted on the owner's Mac).
@@ -130,6 +148,8 @@ success; Test Now. Simulated only: ISP prefix change (unit tests) and interface 
 interface picker (stale warning + EdgeRouter command shown); wake from sleep was not exercised.
 
 ## Ideas / next steps
+
+- 15 FileList torrents report "Unregistered torrent" (deleted on the tracker); the owner paused them.
 
 - Per-group bandwidth limits (libtorrent has no per-torrent peer class API; distribute a group budget across its torrents).
 - Menu bar extra with speeds; completion notifications; watch folder; RSS.
