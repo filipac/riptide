@@ -115,10 +115,21 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 - **Add sheet file selection**: .torrent entries carry `files` (pad files excluded, libtorrent indices kept) and
   `totalFileEntries`; the sheet builds a full-length priority array (4 = normal, 0 = skip). Magnets can be added
   paused so files are picked in the inspector once metadata arrives.
-- **Prioritize downloads** (`settings.prioritizeDownloads`, `prioritizedUploadKBps`): while any torrent received data
-  in the last 30 s, `libtorrentSettings(downloadsActive: true)` caps `upload_rate_limit` (a stricter existing limit
-  wins); `AppModel.updateDownloadPriority` re-applies only on state changes.
+- **Prioritize downloads** (`settings.prioritizeDownloads`, `prioritizedUploadKBps`): while an unfinished download
+  received data recently, `libtorrentSettings(downloadsActive: true)` caps `upload_rate_limit` (a stricter existing
+  limit wins); the cap lifts as soon as no unfinished download is left. `AppModel.updateDownloadPriority` re-applies
+  only on state changes.
+- **Shown rates**: libtorrent rates are decaying averages; `TorrentStatus.shownRate` reports 0 for paused torrents and
+  for downloads with nothing left, so finished torrents don't linger as downloading (list, totals, cap).
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.
+- **Sidebar filters**: Recently Downloaded = completed within `settings.recentDownloadsHours` (`TorrentStatus.completed(since:)`,
+  Completed column); Type section = Private / Public from the private flag (`rt_torrent_status.is_private`).
+- **Public torrents** (`TorrentMeta.noSeeding`, Add sheet / inspector / context menu, `settings.publicByDefault` for
+  non-private torrents): `AppModel.enforcePublicTorrents` stops the torrent once complete and again if restarted.
+- **Search** (`TorrentKit/Library/Search.swift`, `SearchQuery`): names and query are split into words (dots, `_`, `-`
+  are separators; case and accents ignored). Each typed word must match a word start (inside a word from 4 chars, or
+  3 with digits); words may run together ("spiderman" ↔ Spider-Man). Typos (1 edit for 4–6 chars, 2 from 7, first
+  letter must match, never for words with digits) are used only when nothing in the current view matches exactly.
 - **Tracker errors**: the tracker's own text ("Unregistered torrent") lives in `announce_infohash.message`; libtorrent's
   `last_error` is only "tracker sent a failure message". Events carry URL + reason separately; `AppModel.trackerErrors`
   (id → reason) is cleared by `trackerReply` events and drives the "Tracker errors" sidebar filter and row status.
@@ -133,9 +144,13 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 - **Download queue scope**: libtorrent gives finished torrents queue position −1; the UI only offers queue moves for
   downloads and shows "–" for seeds.
 - **Menu bar mode** (`MenuBar.swift`): `MenuBarExtra(.window)` panel; `DockVisibility` switches the activation policy
-  to `.accessory` when no titled window is visible (prefs `menuBarEnabled`, `menuBarHideDock`, `menuBarSpeeds`),
-  opt-in Open at login via `SMAppService`. On macOS 27 menu bar items are drawn by MenuBarAgent, so they don't appear
-  in `CGWindowList`; the owner uses a menu bar manager that may hide new items.
+  to `.accessory` when no titled window is visible (prefs `menuBarEnabled`, `menuBarHideDock`, `menuBarSpeeds`,
+  `menuBarActivityDot`), opt-in Open at login via `SMAppService`. On macOS 27 menu bar items are drawn by MenuBarAgent,
+  so they don't appear in `CGWindowList`; the owner uses a menu bar manager that may hide new items. A MenuBarExtra
+  label shows only its first Image (as a template) plus Text, so the green activity dot is drawn into one non-template
+  NSImage whose drawing handler uses `labelColor` (resolves to the menu bar's appearance; verified on a dark bar).
+- **Main window**: the inspector starts hidden (`showInspector = false`); toolbar actions are separate
+  `ToolbarItemGroup`s (a `Divider` in a toolbar renders as an empty slot on the glass toolbar).
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;
   Force Start → not auto-managed + resumed. Seed queue off by default (`active_seeds = -1`), so everything seeds.
   `active_tracker/dht/lsd_limit` raised so every torrent announces.
@@ -190,6 +205,7 @@ The owner's router: EdgeRouter X, EdgeOS v3.0.1, `ubnt@192.168.1.1` with key aut
   `riptide://settings/<general|transfers|speed|network|identity>`, `riptide://stats`, `riptide://window/open|close`.
 - `RIPTIDE_DEBUG_ROWS=1` logs table row churn; `NSRunningApplication.activationPolicy` shows Dock vs menu-bar mode.
 - `RIPTIDE_PORTCHECK_HOST=portcheck.invalid` (e.g. `open --env …`) simulates the checker being down.
+- Menu bar: `screencapture -x -R<x>,0,<w>,40 out.png` captures the menu bar strip (window IDs don't work there).
 - Screenshots: `swift scripts/window-id.swift Riptide` prints window IDs (id, width, height, title) for
   `screencapture -x -o -l <id> out.png`. Needs Screen Recording permission for the terminal (granted on the owner's Mac).
 - `~/Library/Application Support/Riptide/riptide.log` and `connectivity.json` show what the UI shows.
