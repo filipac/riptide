@@ -1,21 +1,26 @@
 // Draws the Riptide app icon (a wave inside a rounded square) into an .iconset folder.
 // Usage: swift scripts/make-icon.swift <output.iconset>
+//        swift scripts/make-icon.swift --ios <AppIcon.png>   (1024 px, full-bleed and opaque: iPadOS masks it)
 import AppKit
 
-let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "AppIcon.iconset")
-try? FileManager.default.removeItem(at: out)
-try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+let ios = CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--ios"
+let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments.last! : "AppIcon.iconset")
+if !ios {
+    try? FileManager.default.removeItem(at: out)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+}
 
-func draw(_ px: Int) -> Data {
+func draw(_ px: Int, fullBleed: Bool = false) -> Data {
     let s = CGFloat(px)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let inset = s * 0.09
+    let inset = fullBleed ? 0 : s * 0.09
     let rect = NSRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let body = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.225, yRadius: rect.width * 0.225)
+    let radius = fullBleed ? 0 : rect.width * 0.225
+    let body = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
     NSGradient(colors: [NSColor(red: 0.02, green: 0.36, blue: 0.78, alpha: 1),
                         NSColor(red: 0.0, green: 0.72, blue: 0.86, alpha: 1)])!.draw(in: body, angle: 90)
 
@@ -46,8 +51,19 @@ func draw(_ px: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-for base in [16, 32, 128, 256, 512] {
-    try draw(base).write(to: out.appendingPathComponent("icon_\(base)x\(base).png"))
-    try draw(base * 2).write(to: out.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
+if ios {
+    // Opaque: iOS rejects icons with an alpha channel, so flatten onto the gradient's own colour.
+    guard let image = NSImage(data: draw(1024, fullBleed: true)),
+          let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { fatalError("draw failed") }
+    let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+    try rep.representation(using: .png, properties: [:])!.write(to: out)
+} else {
+    for base in [16, 32, 128, 256, 512] {
+        try draw(base).write(to: out.appendingPathComponent("icon_\(base)x\(base).png"))
+        try draw(base * 2).write(to: out.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
+    }
 }
 print(out.path)

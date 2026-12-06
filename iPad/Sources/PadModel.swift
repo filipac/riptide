@@ -87,7 +87,95 @@ final class PadModel {
     }
     var totalDownload: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
     var totalUpload: Int { torrents.reduce(0) { $0 + $1.uploadRate } }
-    var downloadsFolder: URL { URL(fileURLWithPath: EngineSettings.platformDownloads) }
+    var downloadsFolder: URL { customFolder ?? URL(fileURLWithPath: EngineSettings.platformDownloads) }
+
+    // MARK: Download folders
+
+    /// A folder picked in Files: a security-scoped bookmark plus the path it resolved to last time.
+    struct SavedFolder: Codable { var bookmark: Data; var path: String }
+    private static let foldersKey = "downloadFolders", currentFolderKey = "currentDownloadFolder"
+
+    /// Where new torrents download (nil: Riptide's own folder, Files ▸ On My iPad ▸ Riptide).
+    private(set) var customFolder: URL?
+    /// Every folder a torrent may live in stays open for the app's lifetime: iPadOS only lets the app touch it
+    /// while the security-scoped access is held.
+    @ObservationIgnored private var openFolders: [URL] = []
+
+    var downloadLocationName: String {
+        guard let customFolder else { return "On My iPad ▸ Riptide" }
+        let volume = (try? customFolder.resourceValues(forKeys: [.volumeNameKey]))?.volumeName
+        return customFolder.lastPathComponent + (volume.map { " · \($0)" } ?? "")
+    }
+
+    private func loadFolders() -> [SavedFolder] {
+        UserDefaults.standard.data(forKey: Self.foldersKey).flatMap { try? JSONDecoder().decode([SavedFolder].self, from: $0) } ?? []
+    }
+
+    private func storeFolders(_ folders: [SavedFolder]) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: Self.foldersKey)
+    }
+
+    /// Re-opens every saved folder; returns the ones whose path changed (a drive mounted elsewhere, a reinstall).
+    private func restoreFolders() -> [(old: String, new: String)] {
+        var saved = loadFolders()
+        var moved: [(old: String, new: String)] = []
+        var current = UserDefaults.standard.string(forKey: Self.currentFolderKey)
+        for i in saved.indices {
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: saved[i].bookmark, options: [], relativeTo: nil,
+                                     bookmarkDataIsStale: &stale),
+                  url.startAccessingSecurityScopedResource() else { continue }
+            openFolders.append(url)
+            if stale, let fresh = try? url.bookmarkData() { saved[i].bookmark = fresh }
+            if url.path != saved[i].path {
+                moved.append((saved[i].path, url.path))
+                if current == saved[i].path { current = url.path }
+                saved[i].path = url.path
+            }
+        }
+        storeFolders(saved)
+        UserDefaults.standard.set(current, forKey: Self.currentFolderKey)
+        customFolder = current.flatMap { path in openFolders.first { $0.path == path } }
+        return moved
+    }
+
+    /// A folder picked in Files becomes where new torrents download.
+    func chooseDownloadFolder(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            errorMessage = "Riptide can't use that folder."
+            return
+        }
+        // Writable? (isWritableFile isn't reliable for other providers' folders: try it.)
+        let probe = url.appendingPathComponent(".riptide-write-test")
+        guard FileManager.default.createFile(atPath: probe.path, contents: Data()) else {
+            url.stopAccessingSecurityScopedResource()
+            errorMessage = "Riptide can't write to \(url.lastPathComponent)."
+            return
+        }
+        try? FileManager.default.removeItem(at: probe)
+        guard let bookmark = try? url.bookmarkData() else {
+            url.stopAccessingSecurityScopedResource()
+            errorMessage = "Couldn't remember \(url.lastPathComponent)."
+            return
+        }
+        var saved = loadFolders()
+        if saved.contains(where: { $0.path == url.path }) {
+            url.stopAccessingSecurityScopedResource()  // already open from launch
+        } else {
+            saved.append(SavedFolder(bookmark: bookmark, path: url.path))
+            openFolders.append(url)
+            storeFolders(saved)
+        }
+        UserDefaults.standard.set(url.path, forKey: Self.currentFolderKey)
+        customFolder = openFolders.first { $0.path == url.path } ?? url
+        settings.defaultSavePath = url.path
+    }
+
+    func useAppFolder() {
+        UserDefaults.standard.removeObject(forKey: Self.currentFolderKey)
+        customFolder = nil
+        settings.defaultSavePath = EngineSettings.platformDownloads
+    }
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -105,12 +193,19 @@ final class PadModel {
     func start() {
         guard session == nil else { return }
         openFileLimit = ProcessLimits.raiseOpenFileLimit()
+        let movedFolders = restoreFolders()  // before libtorrent opens any files
+        settings.defaultSavePath = customFolder?.path ?? EngineSettings.platformDownloads
         do {
             let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
                                        settings: libtorrentSettings())
             session = s
             _ = s.restoreSavedTorrents()
             repairSavePaths(s)
+            for t in s.statuses() {
+                if let move = movedFolders.first(where: { t.savePath.hasPrefix($0.old) }) {
+                    s.resetSavePath(t.id, to: move.new + t.savePath.dropFirst(move.old.count))
+                }
+            }
         } catch {
             engineError = error.localizedDescription
             return
@@ -141,7 +236,8 @@ final class PadModel {
     /// downloads moved with it, so point torrents saved under an old …/Documents at the current one.
     private func repairSavePaths(_ s: TorrentSession) {
         let docs = EngineSettings.platformDownloads
-        for t in s.statuses() where !t.savePath.hasPrefix(docs) {
+        let picked = Set(openFolders.map(\.path))
+        for t in s.statuses() where !t.savePath.hasPrefix(docs) && !picked.contains(where: { t.savePath.hasPrefix($0) }) {
             guard let range = t.savePath.range(of: "/Documents") else { continue }
             let rest = t.savePath[range.upperBound...]
             s.resetSavePath(t.id, to: docs + rest)

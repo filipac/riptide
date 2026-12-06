@@ -220,8 +220,8 @@ private struct TorrentDetail: View {
                         Button { model.pause(id) } label: { Label("Pause", systemImage: "pause.fill") }
                     }
                     Button {
-                        // Opens the Files app at Riptide's folder.
-                        if let url = URL(string: "shareddocuments://" + model.downloadsFolder.path) { UIApplication.shared.open(url) }
+                        // Opens the Files app at the torrent's folder.
+                        if let url = URL(string: "shareddocuments://" + t.savePath) { UIApplication.shared.open(url) }
                     } label: { Label("Show in Files", systemImage: "folder") }
                 }
             }
@@ -340,6 +340,7 @@ private struct PadAddSheet: View {
     @Environment(\.dismiss) private var dismiss
     let pending: PadPendingAdd
     @State private var start = true
+    @State private var pickingFolder = false
     @State private var skipped: [UUID: Set<Int>] = [:]
 
     var body: some View {
@@ -371,8 +372,16 @@ private struct PadAddSheet: View {
                 }
                 Section {
                     Toggle("Start downloading", isOn: $start)
-                    LabeledContent("Saves to", value: "Files ▸ On My iPad ▸ Riptide")
+                    LabeledContent("Saves to") {
+                        HStack {
+                            Text(model.downloadLocationName).foregroundStyle(.secondary)
+                            Button("Change…") { pickingFolder = true }
+                        }
+                    }
                 }
+            }
+            .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { model.chooseDownloadFolder(url) }
             }
             .navigationTitle(pending.entries.count == 1 ? "Add Torrent" : "Add \(pending.entries.count) Torrents")
             .navigationBarTitleDisplayMode(.inline)
@@ -394,6 +403,7 @@ private struct PadAddSheet: View {
 private struct PadSettings: View {
     @Environment(PadModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var pickingFolder = false
 
     var body: some View {
         @Bindable var model = model
@@ -401,11 +411,14 @@ private struct PadSettings: View {
         NavigationStack {
             Form {
                 Section {
+                    LabeledContent("Download to", value: model.downloadLocationName)
+                    Button("Choose Folder…") { pickingFolder = true }
+                    if model.customFolder != nil { Button("Use Riptide's Folder") { model.useAppFolder() } }
                     Toggle("Keep the screen awake while downloading", isOn: $model.keepAwake)
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("iPadOS pauses apps soon after they leave the screen, so transfers run while Riptide is open. Downloads are in Files ▸ On My iPad ▸ Riptide.")
+                    Text("Any folder in Files works, including external drives; torrents already added stay where they are. iPadOS pauses apps soon after they leave the screen, so transfers run while Riptide is open.")
                 }
                 Section("Speed") {
                     Toggle("Limit download speed", isOn: $model.settings.downloadLimitEnabled)
@@ -448,6 +461,9 @@ private struct PadSettings: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { model.chooseDownloadFolder(url) }
+            }
         }
     }
 }

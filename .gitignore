@@ -9,3 +9,4 @@ vendor-ios/
 iPad/Signing.local.xcconfig
 iPad/*.xcodeproj/
 iPad/Support/Info.plist
+iPad/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png

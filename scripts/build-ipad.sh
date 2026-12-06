@@ -14,6 +14,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DD="${DERIVED_DATA:-$ROOT/.build/ipad}"
 
 [ -f "$ROOT/vendor-ios/iphoneos/lib/libtorrent-rasterbar.a" ] || "$ROOT/scripts/build-libtorrent-ios.sh"
+ICON="$ROOT/iPad/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+if [ ! -f "$ICON" ] || [ "$ROOT/scripts/make-icon.swift" -nt "$ICON" ]; then
+  swift "$ROOT/scripts/make-icon.swift" --ios "$ICON" >/dev/null   # same drawing as the Mac icon, full-bleed
+fi
 xcodegen --quiet --spec "$ROOT/iPad/project.yml"
 
 if [ "${1:-}" = "--simulator" ]; then

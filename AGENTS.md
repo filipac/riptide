@@ -42,6 +42,28 @@ RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-on
 - A debug binary can run outside the bundle: `RIPTIDE_STATE_DIR=/tmp/x .build/out/Products/Debug/Riptide`
   (use a scratch state dir so you don't touch the owner's real data).
 
+## iPad app (iPad/)
+
+Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with `scripts/build-ipad.sh`).
+- **Build:** `scripts/build-libtorrent-ios.sh` (static libtorrent + OpenSSL for iphoneos/iphonesimulator into
+  vendor-ios/, same version/patch/options/defines as the Mac) → `xcodegen --spec iPad/project.yml` →
+  `scripts/build-ipad.sh` (builds, signs with `iPad/Signing.local.xcconfig` DEVELOPMENT_TEAM, installs and launches
+  over the network via devicectl; the owner's iPad Pro 12.9" 6th gen is paired). Package.swift is untouched: the
+  Xcode project compiles TorrentKit + CRiptideBridge itself (module map in iPad/Support/CRiptideBridge).
+- **TorrentKit on iOS:** Mac-only code is fenced with `#if os(macOS)` (lsof port owners, ssh router, configd route
+  lookups → en0 heuristic, the IPv6 flag ioctl in netinfo.c, Transmission group colours). Downloads default to
+  Documents (Files ▸ On My iPad ▸ Riptide). The bridge uses libtorrent's posix_disk_io on iOS (mmap's dirty pages
+  count toward the memory limit; external drives may not support mmap).
+- **App (iPad/Sources):** `PadModel` (1 s polling, Add sheet, actions, Send-to peers retried), `PadSharing`
+  (receives Send to over Bonjour with TorrentKit's ShareMessage/ShareTransport), `PadViews` (split view list +
+  detail with Files/Peers/Trackers/Info, Add sheet, Settings). Formatting.swift is shared with the Mac app.
+- **Paths:** the sandbox path can change on reinstall; at launch torrents under an old …/Documents are re-pointed
+  with `TorrentSession.resetSavePath` (libtorrent reset_save_path_unchecked; engine test
+  `resetSavePathFindsMovedFiles`). Folders picked in Files are security-scoped bookmarks, all re-opened at launch
+  (torrents keep needing access) and re-pointed if they resolve elsewhere.
+- **Limits:** iPadOS suspends the app soon after it leaves the screen, so transfers run while it's open ("Keep the
+  screen awake while downloading"). Not done yet: Swarm Map, sending from the iPad, background continuation.
+
 ## Feature modules (Sources/Riptide/Features/*)
 
 `FeatureHub` (Features/Feature.swift) owns one instance per module; `AppFeature` gives each `start`, `tick` (1 s),
