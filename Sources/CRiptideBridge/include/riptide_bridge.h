@@ -131,6 +131,8 @@ bool rt_torrent_recheck(rt_session *s, const char *id);
 bool rt_torrent_reannounce(rt_session *s, const char *id);
 bool rt_torrent_remove(rt_session *s, const char *id, bool delete_files);
 bool rt_torrent_set_sequential(rt_session *s, const char *id, bool on);
+/// Records a new save path without moving or checking files (the files already live there).
+bool rt_torrent_reset_save_path(rt_session *s, const char *id, const char *path);
 bool rt_torrent_move_storage(rt_session *s, const char *id, const char *path);
 bool rt_torrent_set_limits(rt_session *s, const char *id, int download_bps, int upload_bps);
 /* -1 = unlimited. */

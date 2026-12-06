@@ -174,6 +174,9 @@ public final class TorrentSession: @unchecked Sendable {
     @discardableResult public func remove(_ id: String, deleteFiles: Bool) -> Bool { rt_torrent_remove(handle, id, deleteFiles) }
     @discardableResult public func setSequential(_ id: String, _ on: Bool) -> Bool { rt_torrent_set_sequential(handle, id, on) }
     @discardableResult public func moveStorage(_ id: String, to path: String) -> Bool { rt_torrent_move_storage(handle, id, path) }
+    /// Points a torrent at a folder that already holds its files (nothing is moved), e.g. after iPadOS moved the
+    /// app's sandbox.
+    @discardableResult public func resetSavePath(_ id: String, to path: String) -> Bool { rt_torrent_reset_save_path(handle, id, path) }
     @discardableResult public func setLimits(_ id: String, downloadBps: Int, uploadBps: Int) -> Bool {
         rt_torrent_set_limits(handle, id, Int32(clamping: downloadBps), Int32(clamping: uploadBps))
     }

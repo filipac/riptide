@@ -560,6 +560,15 @@ bool rt_torrent_set_sequential(rt_session *s, const char *id, bool on) {
     return true;
 }
 
+bool rt_torrent_reset_save_path(rt_session *s, const char *id, const char *path) {
+    auto h = find(s, id);
+    if (!h.is_valid() || !path) return false;
+    // Only record the new location; nothing is moved or checked (the files are already there, e.g. after
+    // iPadOS gave the app a new sandbox path).
+    h.move_storage(path, lt::move_flags_t::reset_save_path_unchecked);
+    return true;
+}
+
 bool rt_torrent_move_storage(rt_session *s, const char *id, const char *path) {
     auto h = find(s, id);
     if (!h.is_valid() || !path) return false;

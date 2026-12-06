@@ -139,23 +139,22 @@ final class LocalSharing: AppFeature {
 
     private func accept(_ connection: NWConnection) {
         // Only computers on this network (private / link-local addresses, or our own subnets).
-        guard let remote = Self.host(of: connection.endpoint),
+        guard let remote = ShareTransport.host(of: connection.endpoint),
               LocalNetwork.isOnLink(remote, addresses: NetworkInspector.snapshot().addresses) else {
-            model?.log("Refused a share connection from \(Self.host(of: connection.endpoint) ?? "?"): not on the local network")
+            model?.log("Refused a share connection from \(ShareTransport.host(of: connection.endpoint) ?? "?"): not on the local network")
             connection.cancel()
             return
         }
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 30) { connection.cancel() }
-        Self.readFrame(connection) { [weak self] result in
+        ShareTransport.readFrame(connection) { [weak self] result in
             Task { @MainActor in
                 var reply = ShareReply(received: 0)
                 switch result.flatMap({ body in Result { try ShareMessage.decode(body) } }) {
                 case .success(let message): reply.received = self?.receive(message) ?? 0
                 case .failure(let error): reply.error = error.localizedDescription
                 }
-                let data = ShareMessage.frame((try? JSONEncoder().encode(reply)) ?? Data())
-                connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
+                ShareTransport.reply(reply, on: connection)
             }
         }
     }
@@ -174,7 +173,7 @@ final class LocalSharing: AppFeature {
                 urls.append(url)
                 continue
             }
-            let url = dir.appendingPathComponent("\(i)-\(Self.fileName(item.name)).torrent")
+            let url = dir.appendingPathComponent("\(i)-\(ShareTransport.fileName(item.name)).torrent")
             guard let data = item.torrent, (try? data.write(to: url)) != nil, let info = try? TorrentSession.readTorrentInfo(url) else { continue }
             urls.append(url)
             if !peers.isEmpty { hints[info.id] = (peers, message.from, Date().addingTimeInterval(3600)) }
@@ -237,7 +236,7 @@ final class LocalSharing: AppFeature {
         sending = device.name
         let queue = queue
         Task {
-            let result = await Self.deliver(message, to: device.endpoint, queue: queue)
+            let result = await ShareTransport.deliver(message, to: device.endpoint, queue: queue)
             sending = nil
             switch result {
             case .success(let reply) where reply.error == nil:
@@ -250,93 +249,5 @@ final class LocalSharing: AppFeature {
                 model.errorMessage = "Couldn't send to \(device.name): \(error.localizedDescription)"
             }
         }
-    }
-
-    // MARK: Wire
-
-    private enum WireError: LocalizedError {
-        case closed, timedOut
-        var errorDescription: String? {
-            switch self {
-            case .closed: "The connection closed early"
-            case .timedOut: "The other Mac didn't answer"
-            }
-        }
-    }
-
-    /// Reads one length-prefixed frame.
-    nonisolated private static func readFrame(_ c: NWConnection, _ done: @escaping @Sendable (Result<Data, Error>) -> Void) {
-        c.receive(minimumIncompleteLength: 4, maximumLength: 4) { header, _, _, error in
-            if let error { return done(.failure(error)) }
-            guard let header, header.count == 4 else { return done(.failure(WireError.closed)) }
-            let length: Int
-            do { length = try ShareMessage.bodyLength(header: header) } catch { return done(.failure(error)) }
-            c.receive(minimumIncompleteLength: length, maximumLength: length) { body, _, _, error in
-                if let error { return done(.failure(error)) }
-                guard let body, body.count == length else { return done(.failure(WireError.closed)) }
-                done(.success(body))
-            }
-        }
-    }
-
-    nonisolated private static func deliver(_ message: ShareMessage, to endpoint: NWEndpoint,
-                                            queue: DispatchQueue) async -> Result<ShareReply, Error> {
-        let frame: Data
-        do { frame = try message.framed() } catch { return .failure(error) }
-        return await withCheckedContinuation { continuation in
-            let once = Once(continuation)
-            let c = NWConnection(to: endpoint, using: .tcp)
-            c.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    c.send(content: frame, completion: .contentProcessed { error in
-                        if let error { c.cancel(); return once.finish(.failure(error)) }
-                        readFrame(c) { result in
-                            c.cancel()
-                            once.finish(result.flatMap { body in Result { try JSONDecoder().decode(ShareReply.self, from: body) } })
-                        }
-                    })
-                case .failed(let error), .waiting(let error):
-                    c.cancel()
-                    once.finish(.failure(error))
-                default: break
-                }
-            }
-            c.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 20) {
-                c.cancel()
-                once.finish(.failure(WireError.timedOut))
-            }
-        }
-    }
-
-    /// Resumes a continuation once, whichever callback comes first.
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Result<ShareReply, Error>, Never>?
-        init(_ c: CheckedContinuation<Result<ShareReply, Error>, Never>) { continuation = c }
-        func finish(_ result: Result<ShareReply, Error>) {
-            lock.lock()
-            let c = continuation
-            continuation = nil
-            lock.unlock()
-            c?.resume(returning: result)
-        }
-    }
-
-    nonisolated private static func host(of endpoint: NWEndpoint) -> String? {
-        guard case .hostPort(let host, _) = endpoint else { return nil }
-        let text: String = switch host {
-        case .ipv4(let a): "\(a)"
-        case .ipv6(let a): "\(a)"
-        case .name(let n, _): n
-        @unknown default: ""
-        }
-        return text.split(separator: "%").first.map(String.init)
-    }
-
-    private static func fileName(_ name: String) -> String {
-        let cleaned = name.map { "/:\\".contains($0) ? "-" : $0 }
-        return String(String(cleaned).prefix(120))
     }
 }

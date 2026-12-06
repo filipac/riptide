@@ -465,3 +465,35 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
     let trackers = other.trackers(id).map { "\($0.tier):\($0.url)" }
     #expect(trackers == (format == .v1 ? [] : ["0:http://a.example/announce", "0:http://a2.example/announce", "1:http://b.example/announce"]))
 }
+
+/// iPadOS can give the app a new sandbox path on reinstall: the files are still there, under a new absolute
+/// path. resetSavePath points the torrent at it without moving anything; a re-check then finds every piece.
+@Test func resetSavePathFindsMovedFiles() throws {
+    let root = try makeTempDir("reset-path")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let old = root.appendingPathComponent("old", isDirectory: true)
+    try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+    let file = old.appendingPathComponent("movie.mkv")
+    try Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 &* 7) }).write(to: file)
+    var opts = TorrentSession.CreateOptions(source: file, output: root.appendingPathComponent("movie.torrent"))
+    opts.format = .hybrid
+    let id = try TorrentSession.createTorrent(opts) { _, _ in }
+
+    let session = try TorrentSession(stateDirectory: root.appendingPathComponent("state"), settings: loopbackSettings())
+    defer { session.close() }
+    var req = TorrentSession.AddRequest(source: .torrentFile(opts.output), savePath: old.path)
+    req.startMode = .forced
+    #expect(try session.add(req).id == id)
+    #expect(waitUntil(timeout: 10) { session.statuses().first?.isSeeding == true })
+
+    // "Reinstall": the folder moves.
+    let new = root.appendingPathComponent("new", isDirectory: true)
+    try FileManager.default.moveItem(at: old, to: new)
+    #expect(session.resetSavePath(id, to: new.path))
+    #expect(waitUntil(timeout: 5) { session.statuses().first?.savePath == new.path })
+    session.recheck(id)
+    #expect(waitUntil(timeout: 15) {
+        guard let s = session.statuses().first else { return false }
+        return s.isSeeding && s.progress == 1 && s.activity != .checking
+    }, "re-check at the new path finds the data: \(String(describing: session.statuses().first))")
+}
