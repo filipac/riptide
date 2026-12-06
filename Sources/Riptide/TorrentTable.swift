@@ -23,16 +23,15 @@ struct TorrentTable: View {
                 .width(min: 60, ideal: 80)
             TableColumn("Progress", value: \TorrentRow.progress) { row in
                 HStack(spacing: 6) {
-                    ProgressView(value: row.progress)
-                        .tint(tint(row.status.activity))
+                    ProgressBar(value: row.progress, tint: tint(row.activity))
                     Text(Fmt.percent(row.progress)).monospacedDigit().frame(width: 46, alignment: .trailing)
                 }
             }
             .width(min: 110, ideal: 150)
             TableColumn("Status", value: \TorrentRow.stateLabel) { row in
-                Text(statusText(row.status))
-                    .foregroundStyle(row.status.activity == .error ? .red : .primary)
-                    .help(row.status.error.isEmpty ? row.stateLabel : row.status.error)
+                Text(row.statusText)
+                    .foregroundStyle(row.activity == .error ? .red : .primary)
+                    .help(row.error.isEmpty ? row.statusText : row.error)
             }
             .width(min: 80, ideal: 110)
             TableColumn("Down", value: \TorrentRow.downloadRate) { Text(Fmt.speed($0.downloadRate)).monospacedDigit() }
@@ -41,24 +40,24 @@ struct TorrentTable: View {
                 .width(min: 60, ideal: 80)
             }
             Group {
-            TableColumn("ETA", value: \TorrentRow.eta) { Text(Fmt.eta($0.status.eta)).monospacedDigit() }
+            TableColumn("ETA", value: \TorrentRow.eta) { Text(Fmt.eta($0.eta)).monospacedDigit() }
                 .width(min: 50, ideal: 70)
             TableColumn("Ratio", value: \TorrentRow.ratio) { Text(Fmt.ratio($0.ratio)).monospacedDigit() }
                 .width(min: 40, ideal: 55)
             TableColumn("Seeds", value: \TorrentRow.seeds) { row in
-                Text("\(row.seeds)" + (row.status.scrapeComplete >= 0 ? " (\(row.status.scrapeComplete))" : ""))
+                Text("\(row.seeds)" + (row.swarmSeeds >= 0 ? " (\(row.swarmSeeds))" : ""))
                     .monospacedDigit()
             }
-            .width(min: 45, ideal: 65)
+            .width(min: 55, ideal: 85)
             TableColumn("Peers", value: \TorrentRow.peers) { row in
-                Text("\(row.peers)" + (row.status.scrapeIncomplete >= 0 ? " (\(row.status.scrapeIncomplete))" : ""))
+                Text("\(row.peers)" + (row.swarmPeers >= 0 ? " (\(row.swarmPeers))" : ""))
                     .monospacedDigit()
             }
-            .width(min: 45, ideal: 65)
+            .width(min: 55, ideal: 85)
             TableColumn("Group", value: \TorrentRow.groupName) { Text($0.groupName).foregroundStyle(.secondary) }
                 .width(min: 50, ideal: 90)
             TableColumn("#", value: \TorrentRow.queuePosition) { row in
-                Text(row.status.queuePosition >= 0 ? "\(row.status.queuePosition + 1)" : "").monospacedDigit()
+                Text(row.queuePosition == Int.max ? "" : "\(row.queuePosition + 1)").monospacedDigit()
             }
             .width(min: 24, ideal: 32)
             TableColumn("Added", value: \TorrentRow.added) { Text($0.added, format: .dateTime.year().month().day()).monospacedDigit() }
@@ -117,15 +116,6 @@ struct TorrentTable: View {
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    private func statusText(_ t: TorrentStatus) -> String {
-        switch t.activity {
-        case .downloading where t.isForced: "Downloading (forced)"
-        case .seeding where t.isForced: "Seeding (forced)"
-        case .paused where model.library.torrents[t.id]?.stoppedBySeedLimit == true: "Finished seeding"
-        default: t.activity.label
-        }
-    }
-
     private func tint(_ a: TorrentActivity) -> Color {
         switch a {
         case .seeding: .green
@@ -134,5 +124,19 @@ struct TorrentTable: View {
         case .checking, .moving: .orange
         default: .blue
         }
+    }
+}
+
+/// A thin progress bar drawn in SwiftUI. NSProgressIndicator-backed ProgressViews in every
+/// row are expensive to rebuild each second and contributed to flicker while scrolling.
+struct ProgressBar: View {
+    let value: Double
+    let tint: Color
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.secondary.opacity(0.18))
+            Capsule().fill(tint).scaleEffect(x: max(0.0001, min(value, 1)), y: 1, anchor: .leading)
+        }
+        .frame(height: 5)
     }
 }

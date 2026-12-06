@@ -10,7 +10,7 @@ struct SidebarView: View {
             Section("Transfers") {
                 ForEach(StatusFilter.allCases, id: \.self) { f in
                     let n = model.count(f)
-                    if f == .all || f == .downloading || f == .seeding || f == .paused || n > 0 {
+                    if [.all, .active, .downloading, .seeding, .paused].contains(f) || n > 0 {
                         Label(f.label, systemImage: f.symbol)
                             .badge(n)
                             .tag(SidebarItem.status(f))

@@ -22,7 +22,7 @@ final class LogFile {
 }
 
 enum StatusFilter: String, CaseIterable, Hashable {
-    case all, downloading, seeding, completed, paused, queued, active, checking, errors
+    case all, active, downloading, seeding, completed, paused, queued, checking, errors
 
     var label: String {
         switch self {
@@ -52,7 +52,8 @@ enum StatusFilter: String, CaseIterable, Hashable {
         }
     }
 
-    func matches(_ t: TorrentStatus) -> Bool {
+    /// `recentlyActive`: torrents that moved data in the last few seconds (see AppModel.isTransferring).
+    func matches(_ t: TorrentStatus, recentlyActive: Set<String> = []) -> Bool {
         switch self {
         case .all: true
         case .downloading: t.activity == .downloading || t.activity == .downloadingMetadata
@@ -60,7 +61,7 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .completed: t.remaining == 0 && t.hasMetadata
         case .paused: t.activity == .paused
         case .queued: t.activity == .queued
-        case .active: t.isActive
+        case .active: recentlyActive.contains(t.id)
         case .checking: t.activity == .checking
         case .errors: t.activity == .error
         }
@@ -73,24 +74,60 @@ enum SidebarItem: Hashable {
     case ungrouped
 }
 
-/// One table row: the engine status plus app-level data (group).
+/// One table row: only what the table shows, rounded to what's visible. Rows whose visible
+/// values didn't change compare equal, so the table doesn't reload them every second (reloading
+/// all rows while scrolling made the list flicker).
 struct TorrentRow: Identifiable, Hashable {
-    let status: TorrentStatus
+    let id: String
+    let name: String
+    let size: Int64
+    let progress: Double          // rounded to 0.1 %
+    let activity: TorrentActivity
+    let statusText: String
+    let error: String
+    let downloadRate: Int         // rounded to 1 KB/s
+    let uploadRate: Int
+    let eta: Int                  // Int.max when unknown, for sorting
+    let ratio: Double             // rounded to 0.01
+    let seeds: Int
+    let peers: Int
+    let swarmSeeds: Int
+    let swarmPeers: Int
     let groupName: String
     let groupColor: String?
-    var id: String { status.id }
-    var name: String { status.name }
-    var size: Int64 { status.totalWanted }
-    var progress: Double { status.progress }
-    var stateLabel: String { status.activity.label }
-    var downloadRate: Int { status.downloadRate }
-    var uploadRate: Int { status.uploadRate }
-    var eta: Int { status.eta ?? Int.max }
-    var ratio: Double { status.ratio }
-    var seeds: Int { status.connectedSeeds }
-    var peers: Int { status.connectedPeers - status.connectedSeeds }
-    var added: Date { status.addedDate }
-    var queuePosition: Int { status.queuePosition < 0 ? Int.max : status.queuePosition }
+    let queuePosition: Int        // Int.max when not queued, for sorting
+    let added: Date
+    let savePath: String
+
+    var stateLabel: String { statusText }
+
+    init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool) {
+        id = t.id
+        name = t.name
+        size = t.totalWanted
+        progress = (t.progress * 1000).rounded() / 1000
+        activity = t.activity
+        statusText = switch t.activity {
+        case .downloading where t.isForced: "Downloading (forced)"
+        case .seeding where t.isForced: "Seeding (forced)"
+        case .paused where stoppedBySeedLimit: "Finished seeding"
+        default: t.activity.label
+        }
+        error = t.error
+        downloadRate = t.downloadRate / 1024 * 1024
+        uploadRate = t.uploadRate / 1024 * 1024
+        eta = t.eta ?? Int.max
+        ratio = t.ratio.isFinite ? (t.ratio * 100).rounded() / 100 : t.ratio
+        seeds = t.connectedSeeds
+        peers = max(0, t.connectedPeers - t.connectedSeeds)
+        swarmSeeds = t.scrapeComplete
+        swarmPeers = t.scrapeIncomplete
+        groupName = group?.name ?? ""
+        groupColor = group?.colorHex
+        queuePosition = t.queuePosition < 0 ? Int.max : t.queuePosition
+        added = t.addedDate
+        savePath = t.savePath
+    }
 }
 
 struct TorrentDetails: Sendable {
@@ -314,14 +351,45 @@ final class AppModel {
 
     private func apply(statuses: [TorrentStatus], events: [EngineEvent], details: TorrentDetails?) {
         tickInFlight = false
-        torrents = statuses
+        // libtorrent returns torrents in hash order, which varies between calls.
+        let sorted = statuses.sorted { $0.id < $1.id }
+        if debugRowChurn { measureRowChurn(old: torrents, new: sorted) }
+        let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
+        torrents = sorted
+        updateTransferring()
         self.details = details
-        events.forEach(handle)
+        for event in events {
+            // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
+            if case .torrentFinished(let id) = event, previous[id] != .downloading { continue }
+            handle(event)
+        }
         enforceSeedLimits()
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
             session?.saveResumeData(onlyIfModified: true)
         }
+    }
+
+    // RIPTIDE_DEBUG_ROWS=1: log how many table rows really change per update vs. how many
+    // statuses change (what the table reloaded before rows carried only visible values).
+    @ObservationIgnored private let debugRowChurn = ProcessInfo.processInfo.environment["RIPTIDE_DEBUG_ROWS"] != nil
+    @ObservationIgnored private var churnSamples: [(rows: Int, statuses: Int)] = []
+
+    private func measureRowChurn(old: [TorrentStatus], new: [TorrentStatus]) {
+        let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
+        var rows = 0, statuses = 0
+        for t in new {
+            guard let o = before[t.id] else { continue }
+            if o != t { statuses += 1 }
+            if TorrentRow(o, group: nil, stoppedBySeedLimit: false) != TorrentRow(t, group: nil, stoppedBySeedLimit: false) { rows += 1 }
+        }
+        churnSamples.append((rows, statuses))
+        guard churnSamples.count == 30 else { return }
+        let avgRows = Double(churnSamples.map(\.rows).reduce(0, +)) / 30
+        let avgStatuses = Double(churnSamples.map(\.statuses).reduce(0, +)) / 30
+        log(String(format: "Row churn over 30 updates: %.1f of %d rows changed per update (statuses changed: %.1f)",
+                   avgRows, new.count, avgStatuses))
+        churnSamples = []
     }
 
     private func handle(_ event: EngineEvent) {
@@ -412,7 +480,7 @@ final class AppModel {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let filtered = torrents.filter { t in
             switch sidebarSelection {
-            case .status(let f): if !f.matches(t) { return false }
+            case .status(let f): if !f.matches(t, recentlyActive: transferring) { return false }
             case .group(let g): if library.groupID(of: t.id) != g { return false }
             case .ungrouped: if library.groupID(of: t.id) != nil { return false }
             case nil: break
@@ -420,14 +488,33 @@ final class AppModel {
             return query.isEmpty || t.name.lowercased().contains(query)
         }
         let groups = Dictionary(uniqueKeysWithValues: library.groups.map { ($0.id, $0) })
-        let rows = filtered.map { t -> TorrentRow in
-            let g = library.groupID(of: t.id).flatMap { groups[$0] }
-            return TorrentRow(status: t, groupName: g?.name ?? "", groupColor: g?.colorHex)
+        let rows = filtered.map { t in
+            TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
+                       stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true)
         }
-        return rows.sorted(using: sortOrder)
+        // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
+        return rows.sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
     }
 
-    func count(_ filter: StatusFilter) -> Int { torrents.lazy.filter(filter.matches).count }
+    func count(_ filter: StatusFilter) -> Int {
+        let active = transferring
+        return torrents.lazy.filter { filter.matches($0, recentlyActive: active) }.count
+    }
+
+    /// Torrents uploading or downloading now, held for a few seconds after traffic stops so the
+    /// Active list doesn't flap as rates dip to zero between pieces.
+    private(set) var transferring: Set<String> = []
+    @ObservationIgnored private var lastTransfer: [String: Date] = [:]
+    private static let activeHold: TimeInterval = 10
+
+    private func updateTransferring() {
+        let now = Date()
+        for t in torrents where t.downloadRate > 0 || t.uploadRate > 0 { lastTransfer[t.id] = now }
+        let ids = Set(torrents.map(\.id))
+        lastTransfer = lastTransfer.filter { ids.contains($0.key) && now.timeIntervalSince($0.value) < Self.activeHold }
+        let next = Set(lastTransfer.keys)
+        if next != transferring { transferring = next }
+    }
     func count(group: UUID?) -> Int { torrents.lazy.filter { self.library.groupID(of: $0.id) == group }.count }
 
     var totalDownloadRate: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
