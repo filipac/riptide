@@ -52,8 +52,11 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   Xcode project compiles TorrentKit + CRiptideBridge itself (module map in iPad/Support/CRiptideBridge).
 - **TorrentKit on iOS:** Mac-only code is fenced with `#if os(macOS)` (lsof port owners, ssh router, configd route
   lookups → en0 heuristic, the IPv6 flag ioctl in netinfo.c, Transmission group colours). Downloads default to
-  Documents (Files ▸ On My iPad ▸ Riptide). The bridge uses libtorrent's posix_disk_io on iOS (mmap's dirty pages
-  count toward the memory limit; external drives may not support mmap).
+  Documents (Files ▸ On My iPad ▸ Riptide). The bridge sets libtorrent's pread_disk_io on both platforms (2.1's
+  default wherever pread exists, so the Mac and its tests always ran on it; mmap's dirty pages would count toward
+  the iPad's memory limit). The iPad once forced posix_disk_io: single-threaded (writes and piece hashes on the
+  network thread), ~42 MB/s in the background vs ~87 MB/s with pread. Resume files
+  are written to .tmp and renamed only after a checked close (a full iPad once left an empty .tmp).
 - **App (iPad/Sources):** `PadModel` (1 s polling, Add sheet, actions, Send-to peers retried), `PadSharing`
   (receives Send to over Bonjour with TorrentKit's ShareMessage/ShareTransport), `PadViews` (split view list +
   detail with Files/Peers/Trackers/Info, Add sheet, Settings). Formatting.swift is shared with the Mac app.

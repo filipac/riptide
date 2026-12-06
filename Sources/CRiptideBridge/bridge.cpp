@@ -17,9 +17,7 @@
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <TargetConditionals.h>
-#if TARGET_OS_IOS
-#include <libtorrent/posix_disk_io.hpp>
-#endif
+#include <libtorrent/pread_disk_io.hpp>
 #include <libtorrent/session_stats.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_handle.hpp>
@@ -328,12 +326,11 @@ rt_session *rt_session_create(const char *state_dir, const rt_settings *settings
         }
         if (settings) params.settings = settings->pack;
         apply_required(params.settings);
-#if TARGET_OS_IOS
-        // iPadOS: plain pread/pwrite instead of memory-mapped files. Dirty mapped pages count toward the app's
-        // memory limit (a big download could get it killed), and external drives' file systems may not support
-        // mmap at all.
-        params.disk_io_constructor = lt::posix_disk_io_constructor;
-#endif
+        // Multi-threaded pread/pwrite disk I/O (libtorrent 2.1's default wherever pread exists, macOS included;
+        // explicit so a future default can't switch it). Not mmap: on iPadOS dirty mapped pages count toward the
+        // app's memory limit and external drives may not support it. Not posix_disk_io: it's single-threaded
+        // (every write and piece hash on the network thread); the iPad ran it in the background at about half speed.
+        params.disk_io_constructor = lt::pread_disk_io_constructor;
 
         s->lan->classes = peer_class_filter(nullptr, nullptr, 0, nullptr);
         params.extensions.push_back(std::make_shared<lan_name_plugin>(s->lan));
