@@ -69,18 +69,11 @@ struct ContentView: View {
             set: { if !$0 { model.features.trackers.editorIDs = nil } })) {
             TrackerEditorSheet()
         }
-        .alert("Remove \(confirmRemove?.ids.count ?? 0) torrent(s)?", isPresented: Binding(
-            get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
-            if let c = confirmRemove {
-                Button(c.deleteData ? "Remove and Delete Data" : "Remove", role: .destructive) {
-                    model.remove(c.ids, deleteData: c.deleteData)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(confirmRemove?.deleteData == true
-                 ? "The downloaded files will be deleted permanently."
-                 : "Downloaded files stay where they are.")
+        // Remove requests from the toolbar, Delete key and context menus: an alert with a delete-data checkbox.
+        .onChange(of: confirmRemove?.ids) { _, _ in
+            guard let request = confirmRemove else { return }
+            confirmRemove = nil
+            RemoveConfirmation.present(ids: request.ids, deleteData: request.deleteData, model: model)
         }
         .alert("Add Peer", isPresented: Binding(
             get: { model.addPeerTargets != nil }, set: { if !$0 { model.addPeerTargets = nil } })) {
