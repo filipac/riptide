@@ -51,6 +51,9 @@ struct rt_session {
     fs::path resume_dir;
     std::mutex mu;
     std::unordered_map<std::string, lt::torrent_handle> torrents;
+    /// .torrent fields libtorrent 2.x keeps outside torrent_info (only resume data has them): for exports.
+    struct extras_t { std::string comment, created_by; std::int64_t creation_date = 0; };
+    std::unordered_map<std::string, extras_t> extras;
     int dht_nodes_idx = -1;
     int sent_payload_idx = -1, recv_payload_idx = -1, sent_idx = -1, recv_idx = -1, peers_idx = -1;
 };
@@ -417,6 +420,7 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
         }
     }
 
+    rt_session::extras_t extras{atp.comment, atp.created_by, static_cast<std::int64_t>(atp.creation_date)};
     lt::error_code ec;
     lt::torrent_handle h = s->ses->add_torrent(std::move(atp), ec);
     if (ec) {
@@ -426,6 +430,7 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
     {
         std::lock_guard<std::mutex> lock(s->mu);
         s->torrents[id] = h;
+        s->extras[id] = std::move(extras);
     }
     if (!from_resume) h.save_resume_data(lt::torrent_handle::save_info_dict);
     return RT_ADD_OK;
@@ -539,6 +544,7 @@ bool rt_torrent_remove(rt_session *s, const char *id, bool delete_files) {
         if (it == s->torrents.end()) return false;
         h = it->second;
         s->torrents.erase(it);
+        s->extras.erase(id);
     }
     s->ses->remove_torrent(h, delete_files ? lt::session::delete_files : lt::remove_flags_t{});
     std::error_code ec;
@@ -897,16 +903,66 @@ bool rt_torrent_save_torrent_file(rt_session *s, const char *id, const char *pat
     try {
         auto ti = h.torrent_file_with_hashes();
         if (!ti) {
-            set_err(err, err_len, "the torrent's metadata hasn't been downloaded yet");
+            set_err(err, err_len, h.torrent_file() ? "the torrent's v2 piece hashes aren't complete yet"
+                                                   : "the torrent's metadata hasn't been downloaded yet");
             return false;
         }
-        lt::add_torrent_params atp;
-        atp.ti = ti;
-        for (auto const &ae : h.trackers()) {
-            atp.trackers.push_back(ae.url);
-            atp.tracker_tiers.push_back(ae.tier);
+        // Written by hand rather than with write_torrent_file(): that takes v2 piece layers from
+        // add_torrent_params::merkle_trees, not from the torrent_info, so every v2/hybrid torrent failed with
+        // "missing piece layer hashes". The info section is copied byte for byte (same info-hash, private
+        // flag and source tag).
+        lt::entry e;
+        auto const info = ti->info_section();
+        e["info"] = lt::entry::preformatted_type(info.begin(), info.end());
+        if (ti->v2()) {
+            auto const &fs = ti->layout();
+            auto &layers = e["piece layers"].dict();
+            for (lt::file_index_t f : fs.file_range()) {
+                if (fs.pad_file_at(f) || fs.file_size(f) <= fs.piece_length()) continue;
+                auto const layer = ti->piece_layer(f);
+                if (layer.empty()) {
+                    set_err(err, err_len, "the torrent's v2 piece hashes aren't complete yet");
+                    return false;
+                }
+                layers[fs.root(f).to_string()] = std::string(layer.begin(), layer.end());
+            }
         }
-        if (!write_file_atomic(path, lt::write_torrent_file_buf(atp, lt::write_torrent_flags_t{}))) {
+        std::vector<std::vector<std::string>> tiers;
+        for (auto const &ae : h.trackers()) {
+            if (tiers.size() <= ae.tier) tiers.resize(ae.tier + 1);
+            tiers[ae.tier].push_back(ae.url);
+        }
+        tiers.erase(std::remove_if(tiers.begin(), tiers.end(), [](auto const &t) { return t.empty(); }), tiers.end());
+        if (!tiers.empty()) {
+            e["announce"] = tiers.front().front();
+            auto &list = e["announce-list"].list();
+            for (auto const &tier : tiers) {
+                lt::entry::list_type urls;
+                for (auto const &u : tier) urls.emplace_back(u);
+                list.emplace_back(std::move(urls));
+            }
+        }
+        auto &seeds = e["url-list"].list();
+        for (auto const &ws : ti->web_seeds()) seeds.emplace_back(ws.url);
+        if (seeds.empty()) e.dict().erase("url-list");
+        // libtorrent 2.x keeps comment / creator / date outside torrent_info: use what the add recorded.
+        std::string comment = ti->comment(), creator = ti->creator();
+        std::int64_t created = ti->creation_date();
+        {
+            std::lock_guard<std::mutex> lock(s->mu);
+            auto const it = s->extras.find(id);
+            if (it != s->extras.end()) {
+                if (comment.empty()) comment = it->second.comment;
+                if (creator.empty()) creator = it->second.created_by;
+                if (created <= 0) created = it->second.creation_date;
+            }
+        }
+        if (!comment.empty()) e["comment"] = comment;
+        if (!creator.empty()) e["created by"] = creator;
+        if (created > 0) e["creation date"] = created;
+        std::vector<char> buf;
+        lt::bencode(std::back_inserter(buf), e);
+        if (!write_file_atomic(path, buf)) {
             set_err(err, err_len, std::string("can't write ") + path);
             return false;
         }

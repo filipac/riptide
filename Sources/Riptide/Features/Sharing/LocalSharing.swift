@@ -192,14 +192,15 @@ final class LocalSharing: AppFeature {
         for id in ids {
             let name = model.status(id)?.name ?? id
             let url = tmp.appendingPathComponent("\(id).torrent")
-            if (try? session.saveTorrentFile(id, to: url)) != nil, let data = try? Data(contentsOf: url) {
-                items.append(.init(name: name, torrent: data))
-            } else {
-                skipped.append(name)  // a magnet still waiting for metadata
+            do {
+                try session.saveTorrentFile(id, to: url)
+                items.append(.init(name: name, torrent: try Data(contentsOf: url)))
+            } catch {
+                skipped.append("\(name) (\(error.localizedDescription))")
             }
         }
         guard !items.isEmpty else {
-            model.errorMessage = "Nothing to send: \(skipped.joined(separator: ", ")) has no metadata yet."
+            model.errorMessage = "Nothing to send: \(skipped.joined(separator: "; "))."
             return
         }
         let message = ShareMessage(from: deviceName, instance: instanceID, peers: model.localPeerAddresses(), torrents: items)
@@ -213,7 +214,7 @@ final class LocalSharing: AppFeature {
                 model.log("Sent \(items.count) torrent(s) to \(device.name)")
                 model.errorMessage = "Sent \(items.count == 1 ? "“\(items[0].name)”" : "\(items.count) torrents") to \(device.name). "
                     + "Add \(items.count == 1 ? "it" : "them") there; that Mac then connects to this one directly."
-                    + (skipped.isEmpty ? "" : " Skipped (no metadata yet): \(skipped.joined(separator: ", ")).")
+                    + (skipped.isEmpty ? "" : " Skipped: \(skipped.joined(separator: "; ")).")
             case .success(let reply):
                 model.errorMessage = "\(device.name) didn't accept the torrents: \(reply.error ?? "unknown error")"
             case .failure(let error):

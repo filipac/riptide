@@ -336,3 +336,44 @@ struct EngineTests {
     #expect(session.setIPFilter([("10.0.0.0", "10.255.255.255"), ("2001:db8::", "2001:db8::ffff"), ("bad", "1.2.3.4")]) == 2)
     #expect(session.setIPFilter([]) == 0)
 }
+
+/// "Send to" and Export .torrent on a torrent made with Create Torrent (v1, v2 or hybrid; with or without trackers; in
+/// seed mode) must produce a .torrent with the same info-hash.
+@Test(arguments: [TorrentSession.CreateOptions.Format.hybrid, .v2, .v1])
+func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws {
+    let root = try makeTempDir("export-\(format)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("movie.mkv")
+    try Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: file)
+    var opts = TorrentSession.CreateOptions(source: file, output: root.appendingPathComponent("movie.torrent"))
+    opts.format = format
+    opts.comment = "made by a test"
+    // Hybrid: private with tracker tiers; v2: tiers; v1: no tracker at all (like the test torrent that failed).
+    opts.isPrivate = format == .hybrid
+    if format != .v1 { opts.trackers = [["http://a.example/announce", "http://a2.example/announce"], ["http://b.example/announce"]] }
+    let id = try TorrentSession.createTorrent(opts) { _, _ in }
+
+    let session = try TorrentSession(stateDirectory: root.appendingPathComponent("state"), settings: loopbackSettings())
+    defer { session.close() }
+    var req = TorrentSession.AddRequest(source: .torrentFile(opts.output), savePath: root.path)
+    req.seedModeIfComplete = true
+    req.startMode = .forced
+    #expect(try session.add(req).id == id)
+    #expect(waitUntil(timeout: 5) { session.statuses().first?.isSeeding == true })
+
+    let exported = root.appendingPathComponent("exported.torrent")
+    try session.saveTorrentFile(id, to: exported)
+    let info = try TorrentSession.readTorrentInfo(exported)
+    #expect(info.id == id)
+    #expect(info.isPrivate == (format == .hybrid))
+    #expect(info.comment == "made by a test")
+
+    // The export loads back (with its piece layers) and keeps the tracker tiers.
+    let other = try TorrentSession(stateDirectory: root.appendingPathComponent("state2"), settings: loopbackSettings())
+    defer { other.close() }
+    var again = TorrentSession.AddRequest(source: .torrentFile(exported), savePath: root.path)
+    again.startMode = .paused
+    #expect(try other.add(again).id == id)
+    let trackers = other.trackers(id).map { "\($0.tier):\($0.url)" }
+    #expect(trackers == (format == .v1 ? [] : ["0:http://a.example/announce", "0:http://a2.example/announce", "1:http://b.example/announce"]))
+}
