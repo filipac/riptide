@@ -95,6 +95,11 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     // Diagnostics
     public var edgeRouterRuleset = "WAN6_IN"
     public var edgeRouterRuleNumber: Int?
+    // Router access over SSH (EdgeOS), for fixing the IPv6 rule / IPv4 forward from the app.
+    public var routerHost: String?          // nil = the default gateway
+    public var routerUser = "ubnt"
+    public var routerPort = 22
+    public var routerAutoFixIPv6 = false
 
     public var performance: PerformanceProfile = .maximum
     public var identity: ClientIdentity = .default
@@ -264,7 +269,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
              perTorrentUploadSlots
         case peerPort, portMappingEnabled, ipv6Mode, utpEnabled, dhtEnabled, lsdEnabled, encryption
-        case networkInterface, edgeRouterRuleset, edgeRouterRuleNumber
+        case networkInterface, edgeRouterRuleset, edgeRouterRuleNumber, routerHost, routerUser, routerPort, routerAutoFixIPv6
         case performance, identity
     }
 
@@ -315,6 +320,10 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         networkInterface = v(.networkInterface, d.networkInterface)
         edgeRouterRuleset = v(.edgeRouterRuleset, d.edgeRouterRuleset)
         edgeRouterRuleNumber = v(.edgeRouterRuleNumber, d.edgeRouterRuleNumber)
+        routerHost = v(.routerHost, d.routerHost)
+        routerUser = v(.routerUser, d.routerUser)
+        routerPort = v(.routerPort, d.routerPort)
+        routerAutoFixIPv6 = v(.routerAutoFixIPv6, d.routerAutoFixIPv6)
         performance = v(.performance, d.performance)
         identity = v(.identity, d.identity)
     }

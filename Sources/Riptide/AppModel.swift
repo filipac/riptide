@@ -232,6 +232,8 @@ final class AppModel {
     let connectivity = ConnectivityMonitor()
     /// Feature modules (Features/*). They get lifecycle, tick and event hooks from here.
     let features = FeatureHub()
+    /// EdgeRouter access over SSH (IPv6 rule / IPv4 forward).
+    let router = RouterManager()
     /// SwiftUI's openSettings, handed over by the main window (AppKit's showSettingsWindow: doesn't reach the Settings scene).
     @ObservationIgnored var openSettingsAction: (() -> Void)?
     @ObservationIgnored var openStatsAction: (() -> Void)?

@@ -155,6 +155,14 @@ public enum NetworkInspector {
         return nil
     }
 
+    /// The IPv4 default gateway (the router), from configd.
+    public static func defaultGateway() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "Riptide" as CFString, nil, nil),
+              let dict = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        else { return nil }
+        return dict["Router"] as? String
+    }
+
     /// "en8" -> "USB 10/100/1G/2.5G LAN", "en0" -> "Wi-Fi".
     public static func displayNames() -> [String: String] {
         guard let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return [:] }

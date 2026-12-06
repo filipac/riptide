@@ -245,15 +245,7 @@ private struct NetworkSettings: View {
                 Text("Bind to: \(model.appliedListen.replacingOccurrences(of: ",", with: ", ")). Follows address and prefix changes automatically. With all interfaces, libtorrent announces to trackers once per local address.")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            Section("Router") {
-                LabeledContent("EdgeRouter IPv6 ruleset") {
-                    TextField("", text: $model.settings.edgeRouterRuleset).frame(width: 140)
-                }
-                LabeledContent("Rule number for the peer port") {
-                    TextField("", value: $model.settings.edgeRouterRuleNumber, format: .number.grouping(.never), prompt: Text("unknown"))
-                        .frame(width: 90)
-                }
-            }
+            RouterSection()
             Section {
                 ConnectivityView()
             }
@@ -267,6 +259,9 @@ private struct NetworkSettings: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: Binding(get: { model.router.pending }, set: { model.router.pending = $0 })) { change in
+            RouterChangeSheet(change: change)
+        }
         .onAppear { portText = String(model.settings.peerPort) }
         .onChange(of: model.settings.peerPort) { portText = String(model.settings.peerPort) }
     }
@@ -326,5 +321,140 @@ private struct IdentitySettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Settings ▸ Network ▸ Router: SSH access to an EdgeRouter to keep the IPv6 rule and IPv4 forward right.
+private struct RouterSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let router = model.router
+        Section {
+            LabeledContent("Router") {
+                HStack {
+                    TextField("", text: Binding(get: { model.settings.routerHost ?? "" },
+                                                set: { model.settings.routerHost = $0.isEmpty ? nil : $0 }),
+                              prompt: Text(NetworkInspector.defaultGateway() ?? "192.168.1.1"))
+                        .frame(width: 140)
+                    TextField("", text: $model.settings.routerUser, prompt: Text("user")).frame(width: 80)
+                    TextField("", value: $model.settings.routerPort, format: .number.grouping(.never)).frame(width: 50)
+                    Button("Test Connection") { Task { await router.testConnection(model) } }
+                        .disabled(router.isBusy)
+                }
+            }
+            if let text = router.statusText {
+                HStack(spacing: 6) {
+                    if router.isBusy { ProgressView().controlSize(.small) }
+                    Text(text).font(.caption).foregroundStyle(statusColor(router.status)).textSelection(.enabled)
+                }
+            }
+            LabeledContent("IPv6 ruleset") {
+                TextField("", text: $model.settings.edgeRouterRuleset).frame(width: 140)
+            }
+            if router.config != nil {
+                LabeledContent("IPv6 rule for port \(String(model.settings.peerPort))") {
+                    HStack {
+                        Text(ipv6Summary).font(.caption).foregroundStyle(router.ipv6RuleIsCurrent(model) ? .green : .orange)
+                            .multilineTextAlignment(.trailing)
+                        Button(router.peerRule(model) == nil ? "Create…" : "Update…") {
+                            Task { await router.prepare(.ipv6, model) }
+                        }
+                        .disabled(router.isBusy)
+                    }
+                }
+                LabeledContent("IPv4 port forward") {
+                    HStack {
+                        Text(forwardSummary).font(.caption).foregroundStyle(forwardIsCurrent ? .green : .orange)
+                            .multilineTextAlignment(.trailing)
+                        if !forwardIsCurrent {
+                            Button(router.config?.peerForward(port: model.settings.peerPort) == nil ? "Add…" : "Update…") {
+                                Task { await router.prepare(.forward, model) }
+                            }
+                            .disabled(router.isBusy)
+                        }
+                    }
+                }
+            }
+            Toggle("Update the IPv6 rule automatically when the stable address changes", isOn: $model.settings.routerAutoFixIPv6)
+        } header: {
+            Text("Router (EdgeRouter over SSH)")
+        } footer: {
+            Text("Uses your SSH key and ~/.ssh/config (the router's host key is trusted on first connection). Changes are previewed and only applied after you confirm, then committed and saved on the router.")
+        }
+    }
+
+    private var ipv6Summary: String {
+        let r = model.router
+        guard let rule = r.peerRule(model) else { return "No rule allows this port" }
+        let name = "Rule \(rule.number)" + (rule.description.map { " (\($0))" } ?? "")
+        guard let dest = rule.destinationAddress else { return "\(name): any address ✓" }
+        return r.ipv6RuleIsCurrent(model) ? "\(name) → current address ✓" : "\(name) → \(dest) (old address)"
+    }
+
+    private var forwardIsCurrent: Bool {
+        guard let f = model.router.config?.peerForward(port: model.settings.peerPort) else { return false }
+        return f.forwardAddress == model.router.currentLANv4(model)
+    }
+
+    private var forwardSummary: String {
+        guard let f = model.router.config?.peerForward(port: model.settings.peerPort) else { return "None (relies on UPnP / NAT-PMP)" }
+        let name = "Rule \(f.number)" + (f.description.map { " (\($0))" } ?? "")
+        return forwardIsCurrent ? "\(name) → this Mac ✓" : "\(name) → \(f.forwardAddress ?? "?")"
+    }
+
+    private func statusColor(_ s: RouterManager.Status) -> Color {
+        switch s {
+        case .failed: .red
+        case .ok: .green
+        default: .secondary
+        }
+    }
+}
+
+/// Preview of the EdgeOS commands; nothing runs until Apply.
+struct RouterChangeSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let change: RouterManager.Change
+
+    var body: some View {
+        @Bindable var router = model.router
+        VStack(alignment: .leading, spacing: 12) {
+            Text(change.title).font(.headline)
+            Text(change.explanation).fixedSize(horizontal: false, vertical: true)
+            if change.kind == .ipv6 {
+                Picker("", selection: $router.ipv6Mode) {
+                    ForEach(RouterManager.IPv6Mode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                .onChange(of: router.ipv6Mode) { router.replan(model) }
+                if router.ipv6Mode == .pointAtCurrent {
+                    Toggle("Also update other rules that pointed at the same old address", isOn: $router.includeLinkedRules)
+                        .onChange(of: router.includeLinkedRules) { router.replan(model) }
+                }
+            }
+            Text("Commands to run on \(router.host(model)) (then commit and save):").font(.caption)
+            CommandBlock(text: (router.pending ?? change).commands.joined(separator: "\n"))
+            if let text = router.statusText, !router.isBusy, case .failed = router.status {
+                Text(text).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
+            HStack {
+                if router.isBusy { ProgressView().controlSize(.small); Text(router.statusText ?? "").font(.caption) }
+                Spacer()
+                Button("Cancel", role: .cancel) { router.pending = nil; dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Apply on Router") {
+                    let current = router.pending ?? change
+                    Task { if await router.apply(current, model) { dismiss() } }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(router.isBusy)
+            }
+        }
+        .padding(20)
+        .frame(width: 600)
     }
 }

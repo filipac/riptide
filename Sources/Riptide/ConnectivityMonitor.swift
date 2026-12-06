@@ -265,6 +265,7 @@ final class ConnectivityMonitor {
             checkerName: checker.serviceName, lastSuccessfulCheck: memory.lastSuccess.values.max(), notes: notes)
         report = newReport
         memory.lastReport = newReport
+        if newReport.staleFirewall != nil { model.router.autoFixIfEnabled(model) }
         try? store?.save(memory)
         model.log("Connectivity check (\(reason.rawValue)): " + newReport.allEndpoints.map {
             "\($0.kind.rawValue) \($0.localAddress) → \($0.verdict.rawValue)"

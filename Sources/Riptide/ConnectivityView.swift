@@ -219,7 +219,12 @@ private struct StaleBox: View {
                 }
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
-                Text("Review and apply on the EdgeRouter:").font(.caption)
+                HStack {
+                    Text("Review and apply on the EdgeRouter:").font(.caption)
+                    Spacer()
+                    Button("Fix on Router…") { Task { await AppModel.shared.router.prepare(.ipv6, AppModel.shared) } }
+                        .help("Connect over SSH, preview the change, and apply it after you confirm")
+                }
                 CommandBlock(text: stale.commands)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
