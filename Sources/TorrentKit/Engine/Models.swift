@@ -113,6 +113,13 @@ public struct TorrentStatus: Identifiable, Sendable, Hashable {
         }
     }
 
+    /// libtorrent's rates are moving averages that decay for several seconds after transfers stop. Show 0 once
+    /// a torrent is paused, or (for downloads) has nothing left to fetch, so finished torrents don't linger as
+    /// "downloading" in the list, the Active filter, totals or the prioritize-downloads cap.
+    static func shownRate(_ raw: Int, paused: Bool, nothingLeft: Bool) -> Int {
+        paused || nothingLeft ? 0 : raw
+    }
+
     /// Bytes still needed for the selected files.
     public var remaining: Int64 { max(0, totalWanted - totalWantedDone) }
 

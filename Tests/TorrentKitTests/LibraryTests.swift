@@ -327,3 +327,11 @@ struct PrioritizeDownloadsTests {
         #expect(s.libtorrentSettings(listenInterfaces: "x", openFileLimit: 4096, downloadsActive: true)["upload_rate_limit"] == "0")
     }
 }
+
+struct ShownRateTests {
+    @Test func decayingRatesAreHiddenWhenNothingIsTransferring() {
+        #expect(TorrentStatus.shownRate(157_000, paused: false, nothingLeft: true) == 0, "finished download")
+        #expect(TorrentStatus.shownRate(157_000, paused: true, nothingLeft: false) == 0, "paused")
+        #expect(TorrentStatus.shownRate(157_000, paused: false, nothingLeft: false) == 157_000, "still downloading")
+    }
+}

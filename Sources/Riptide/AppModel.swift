@@ -609,9 +609,14 @@ final class AppModel {
     /// download doesn't hold the cap forever.
     private func updateDownloadPriority() {
         let now = Date()
-        if torrents.contains(where: { $0.downloadRate > 0 && $0.remaining > 0 }) { lastDownloadTraffic = now }
-        let downloading = lastDownloadTraffic.map { now.timeIntervalSince($0) < 30 } ?? false
-        let active = settings.prioritizeDownloads && downloading
+        // Downloads that still need data and aren't paused; the cap lifts as soon as there are none left.
+        let unfinished = torrents.filter {
+            $0.remaining > 0 && !$0.isPaused && ($0.activity == .downloading || $0.activity == .downloadingMetadata)
+        }
+        if unfinished.contains(where: { $0.downloadRate > 0 }) { lastDownloadTraffic = now }
+        // The 30 s hold only bridges short stalls of a download that's still unfinished.
+        let recentTraffic = lastDownloadTraffic.map { now.timeIntervalSince($0) < 30 } ?? false
+        let active = settings.prioritizeDownloads && !unfinished.isEmpty && recentTraffic
         guard active != downloadPriorityActive else { return }
         downloadPriorityActive = active
         try? session?.apply(settings: libtorrentSettings())
