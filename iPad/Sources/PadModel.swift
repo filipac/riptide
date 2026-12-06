@@ -34,7 +34,7 @@ struct PadDetails {
 /// iPadOS suspends apps soon after they leave the screen, so transfers run while Riptide is open.
 @MainActor
 @Observable
-final class PadModel {
+final class PadModel: SwarmMapSource {
     static let shared = PadModel()
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -50,7 +50,7 @@ final class PadModel {
         }
     }
     enum DetailTab: String, CaseIterable, Identifiable {
-        case files = "Files", peers = "Peers", trackers = "Trackers", info = "Info"
+        case files = "Files", peers = "Peers", trackers = "Trackers", map = "Map", info = "Info"
         var id: String { rawValue }
     }
 
@@ -85,8 +85,10 @@ final class PadModel {
     var visible: [TorrentStatus] {
         torrents.filter(filter.matches).sorted { $0.addedDate > $1.addedDate }
     }
-    var totalDownload: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
-    var totalUpload: Int { torrents.reduce(0) { $0 + $1.uploadRate } }
+    var totalDownloadRate: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
+    var totalUploadRate: Int { torrents.reduce(0) { $0 + $1.uploadRate } }
+    /// The Swarm Map instead of a torrent's detail.
+    var showingMap = false
     var downloadsFolder: URL { customFolder ?? URL(fileURLWithPath: EngineSettings.platformDownloads) }
 
     // MARK: Download folders
@@ -218,8 +220,10 @@ final class PadModel {
     }
 
     private func libtorrentSettings() -> [String: String] {
-        settings.libtorrentSettings(listenInterfaces: settings.listenInterfaces(snapshot: NetworkInspector.snapshot()),
-                                    openFileLimit: openFileLimit)
+        let snapshot = NetworkInspector.snapshot()
+        ownAddresses = snapshot.addresses
+        return settings.libtorrentSettings(listenInterfaces: settings.listenInterfaces(snapshot: snapshot),
+                                           openFileLimit: openFileLimit, fastStats: mapViews > 0 && mapRefreshInterval < 0.5)
     }
 
     private func settingsChanged() {
@@ -257,7 +261,7 @@ final class PadModel {
                 var d = PadDetails(id: inspected)
                 switch tab {
                 case .files: d.files = session.files(inspected)
-                case .peers: d.peers = session.peers(inspected)
+                case .peers, .map: d.peers = session.peers(inspected)
                 case .trackers: d.trackers = session.trackers(inspected)
                 case .info: break
                 }
@@ -268,6 +272,7 @@ final class PadModel {
                 model.tickInFlight = false
                 model.torrents = statuses
                 model.details = details
+                model.updateTransferring()
                 model.retryManualPeers()
                 model.updateIdleTimer()
             }
@@ -372,6 +377,94 @@ final class PadModel {
             for p in peers { session.connectPeer(id, ip: p.host, port: p.port) }
         }
     }
+
+    // MARK: Swarm Map (SwarmMapSource; the map view is shared with the Mac app)
+
+    private(set) var transferring: Set<String> = []
+    @ObservationIgnored private var lastTransfer: [String: Date] = [:]
+    @ObservationIgnored private(set) var ownAddresses: [InterfaceAddress] = []
+    private(set) var mapPeers: [String: [PeerInfo]] = [:]
+    private(set) var mapStatuses: [String: TorrentStatus] = [:]
+    private(set) var mapRefreshInterval: TimeInterval = {
+        let saved = UserDefaults.standard.double(forKey: "mapRefresh")
+        return saved > 0 ? saved : 1
+    }()
+    @ObservationIgnored private var mapViews = 0
+    @ObservationIgnored private var overviewMaps = 0
+    @ObservationIgnored private var mapFocus: Set<String> = []
+    @ObservationIgnored private var mapTimer: Timer?
+    @ObservationIgnored private var mapPollInFlight = false
+
+    /// Traffic in the last 10 s (like the Mac's Active filter), so torrents don't flicker on and off the map.
+    private func updateTransferring() {
+        let now = Date()
+        for t in torrents where t.downloadRate > 0 || t.uploadRate > 0 { lastTransfer[t.id] = now }
+        lastTransfer = lastTransfer.filter { now.timeIntervalSince($0.value) < 10 }
+        let next = Set(lastTransfer.keys)
+        if next != transferring { transferring = next }
+    }
+
+    func mapAppeared(focus: String?) {
+        mapViews += 1
+        if let focus { mapFocus.insert(focus) } else { overviewMaps += 1 }
+        restartMapTimer(reapply: mapViews == 1)
+    }
+
+    func mapDisappeared(focus: String?) {
+        mapViews = max(0, mapViews - 1)
+        if let focus { mapFocus.remove(focus) } else { overviewMaps = max(0, overviewMaps - 1) }
+        restartMapTimer(reapply: mapViews == 0)
+    }
+
+    func setMapRefresh(_ interval: TimeInterval) {
+        guard interval != mapRefreshInterval else { return }
+        let wasFast = mapRefreshInterval < 0.5
+        mapRefreshInterval = interval
+        UserDefaults.standard.set(interval, forKey: "mapRefresh")
+        restartMapTimer(reapply: wasFast != (interval < 0.5))
+    }
+
+    private func restartMapTimer(reapply: Bool) {
+        mapTimer?.invalidate()
+        mapTimer = nil
+        if reapply { try? session?.apply(settings: libtorrentSettings()) }  // libtorrent's tick for ¼ s
+        guard mapViews > 0 else {
+            mapPeers = [:]
+            mapStatuses = [:]
+            return
+        }
+        pollMap()
+        mapTimer = Timer.scheduledTimer(withTimeInterval: mapRefreshInterval, repeats: true) { _ in
+            MainActor.assumeIsolated { PadModel.shared.pollMap() }
+        }
+    }
+
+    private func pollMap() {
+        guard let session, !mapPollInFlight else { return }
+        mapPollInFlight = true
+        let busiest = overviewMaps > 0
+            ? torrents.filter { transferring.contains($0.id) }
+                .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
+                .prefix(SwarmMapView.maxTorrents + 4).map(\.id)
+            : []
+        let ids = mapFocus.union(busiest)
+        engineQueue.async {
+            let statuses = session.statuses()
+            var peers: [String: [PeerInfo]] = [:]
+            for id in ids { peers[id] = session.peers(id) }
+            Task { @MainActor in
+                let model = PadModel.shared
+                model.mapPollInFlight = false
+                guard model.mapViews > 0 else { return }
+                model.mapPeers = peers
+                model.mapStatuses = Dictionary(statuses.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            }
+        }
+    }
+
+    func focusPeers(_ id: String) -> [PeerInfo] { details?.id == id ? details?.peers ?? [] : [] }
+    func openTorrent(_ id: String) { showingMap = false; selection = id; detailTab = .files }
+    func country(for ip: String) -> String? { nil }
 
     // MARK: Actions
 

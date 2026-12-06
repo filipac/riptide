@@ -18,6 +18,11 @@ struct PadContentView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     }
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { model.showingMap.toggle() } label: {
+                            Label("Swarm Map", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button { importing = true } label: { Label("Open .torrent File…", systemImage: "doc") }
@@ -30,7 +35,11 @@ struct PadContentView: View {
                 }
                 .safeAreaInset(edge: .bottom) { StatusStrip() }
         } detail: {
-            if let id = model.selection, model.status(id) != nil {
+            if model.showingMap {
+                SwarmMapView(source: model)
+                    .navigationTitle("Swarm Map")
+                    .navigationBarTitleDisplayMode(.inline)
+            } else if let id = model.selection, model.status(id) != nil {
                 TorrentDetail(id: id)
             } else {
                 ContentUnavailableView("No Torrent Selected", systemImage: "arrow.down.circle",
@@ -67,7 +76,7 @@ private struct TorrentList: View {
 
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.selection) {
+        List(selection: Binding(get: { model.selection }, set: { model.selection = $0; if $0 != nil { model.showingMap = false } })) {
             Picker("Show", selection: $model.filter) {
                 ForEach(PadModel.Filter.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -159,8 +168,8 @@ private struct StatusStrip: View {
     @Environment(PadModel.self) private var model
     var body: some View {
         HStack {
-            Label(Fmt.speedAlways(model.totalDownload), systemImage: "arrow.down").foregroundStyle(.blue)
-            Label(Fmt.speedAlways(model.totalUpload), systemImage: "arrow.up").foregroundStyle(.green)
+            Label(Fmt.speedAlways(model.totalDownloadRate), systemImage: "arrow.down").foregroundStyle(.blue)
+            Label(Fmt.speedAlways(model.totalUploadRate), systemImage: "arrow.up").foregroundStyle(.green)
             Spacer()
             if model.keepAwake && model.torrents.contains(where: { $0.activity == .downloading }) {
                 Image(systemName: "sun.max").foregroundStyle(.orange).help("Keeping the screen awake while downloading")
@@ -207,6 +216,7 @@ private struct TorrentDetail: View {
                     case .files: FilesPane(id: id, files: model.details?.id == id ? model.details?.files ?? [] : [])
                     case .peers: PeersPane(peers: model.details?.id == id ? model.details?.peers ?? [] : [])
                     case .trackers: TrackersPane(trackers: model.details?.id == id ? model.details?.trackers ?? [] : [])
+                    case .map: SwarmMapView(source: model, focus: id)
                     case .info: InfoPane(t: t)
                     }
                 }

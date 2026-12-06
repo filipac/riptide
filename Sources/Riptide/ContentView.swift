@@ -24,7 +24,7 @@ struct ContentView: View {
                     PortConflictBanner(conflict: conflict)
                 }
                 if model.sidebarSelection == .swarmMap {
-                    SwarmMapView()
+                    SwarmMapView(source: model)
                 } else {
                     switch listMode {
                     case .compact: TorrentTable(confirmRemove: $confirmRemove)

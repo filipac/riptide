@@ -53,6 +53,8 @@ targets:
       - path: Sources
       - path: Resources
       - path: ../Sources/Riptide/Formatting.swift   # shared with the Mac app
+      - path: ../Sources/Riptide/Features/Swarm/SwarmMapView.swift
+      - path: ../Sources/Riptide/Features/Swarm/SwarmMapSource.swift
     dependencies:
       - target: TorrentKit
       - sdk: SystemConfiguration.framework

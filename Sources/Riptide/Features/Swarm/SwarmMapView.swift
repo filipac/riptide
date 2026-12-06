@@ -4,7 +4,7 @@ import TorrentKit
 /// A live map of what's transferring: this Mac in the middle, active torrents around it, their peers fanned out
 /// beyond. Lines carry flowing dashes: blue for data coming in, green for data going out; width and flow speed
 /// follow the rate. Hover a node for details, click a torrent to inspect it. Peers are fetched only while this
-/// view is shown (AppModel.tick: `mapPeers`, or the inspector's peer list for the Map tab).
+/// view is shown (`SwarmMapSource`: the Mac's AppModel or the iPad's PadModel). Shared by both apps.
 ///
 /// `focus`: one torrent in the middle with all its peers (inspector ▸ Map), instead of the whole app.
 struct SwarmMapView: View {
@@ -14,16 +14,15 @@ struct SwarmMapView: View {
     /// Below this a connection is only keep-alives: drawn as idle.
     static let busyRate = 1024
 
+    let source: any SwarmMapSource
     var focus: String?
-
-    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = SwarmMotion()
     @State private var slots = SwarmSlots()
     @State private var hovered: String?
 
     var body: some View {
-        let scene = SwarmScene(model: model, focus: focus, slots: slots)
+        let scene = SwarmScene(source: source, focus: focus, slots: slots)
         ZStack(alignment: .topLeading) {
             if scene.torrents.isEmpty || (focus != nil && scene.peerCount + scene.torrents[0].idlePeers == 0) {
                 ContentUnavailableView(focus == nil ? "Nothing Is Transferring" : "No Peers Connected",
@@ -49,10 +48,10 @@ struct SwarmMapView: View {
                 }
                 .onTapGesture { point in
                     guard focus == nil else { return }
-                    if let key = motion.hit(point, scene: scene), scene.torrent(key) != nil { model.openInspector(for: [key]) }
+                    if let key = motion.hit(point, scene: scene), scene.torrent(key) != nil { source.openTorrent(key) }
                 }
                 if focus == nil { legend(scene) } else { compactLegend(scene) }
-                if let hovered, let card = scene.card(for: hovered, model: model) {
+                if let hovered, let card = scene.card(for: hovered, source: source) {
                     HoverCard(lines: card)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .padding(12)
@@ -61,8 +60,8 @@ struct SwarmMapView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { model.mapAppeared(focus: focus) }
-        .onDisappear { model.mapDisappeared(focus: focus) }
+        .onAppear { source.mapAppeared(focus: focus) }
+        .onDisappear { source.mapDisappeared(focus: focus) }
         .background(
             RadialGradient(colors: [Color.accentColor.opacity(0.07), .clear], center: .center, startRadius: 20, endRadius: 600)
         )
@@ -92,7 +91,7 @@ struct SwarmMapView: View {
             Text("\(scene.torrents.count) active torrent\(scene.torrents.count == 1 ? "" : "s") · \(scene.peerCount) busy peers"
                  + (scene.hiddenTorrents > 0 ? " · \(scene.hiddenTorrents) quieter torrents not shown" : ""))
                 .foregroundStyle(.secondary)
-            Picker("Refresh", selection: Binding(get: { model.mapRefreshInterval }, set: { model.setMapRefresh($0) })) {
+            Picker("Refresh", selection: Binding(get: { source.mapRefreshInterval }, set: { source.setMapRefresh($0) })) {
                 Text("Every 2 s").tag(2.0)
                 Text("Every second").tag(1.0)
                 Text("Twice a second").tag(0.5)
@@ -173,7 +172,7 @@ struct SwarmScene {
     }
 
     @MainActor
-    init(model: AppModel, focus: String? = nil, slots: SwarmSlots) {
+    init(source model: any SwarmMapSource, focus: String? = nil, slots: SwarmSlots) {
         let own = model.ownAddresses
         let now = Date()
         func node(_ t: TorrentStatus, slot: Int, _ all: [PeerInfo], includeIdle: Bool) -> Torrent {
@@ -191,7 +190,7 @@ struct SwarmScene {
         }
         if let focus {
             // Inspector ▸ Map: this torrent and every peer (idle ones faded), from the inspector's peer list.
-            let peers = model.mapPeers[focus] ?? (model.details?.id == focus ? model.details?.peers ?? [] : [])
+            let peers = model.mapPeers[focus] ?? model.focusPeers(focus)
             torrents = (model.mapStatuses[focus] ?? model.status(focus)).map { [node($0, slot: 0, peers, includeIdle: true)] } ?? []
             ringCapacity = 1
             hiddenTorrents = 0
@@ -227,7 +226,7 @@ struct SwarmScene {
     }
 
     @MainActor
-    func card(for key: String, model: AppModel) -> [String]? {
+    func card(for key: String, source model: any SwarmMapSource) -> [String]? {
         if key == SwarmLayout.centerKey {
             return ["This Mac", "↓ \(Fmt.speedAlways(totalDown))   ↑ \(Fmt.speedAlways(totalUp))",
                     "\(torrents.count) torrents on the map, \(peerCount) busy peers"]
@@ -240,7 +239,7 @@ struct SwarmScene {
         if let (p, t) = peer(key) {
             let i = p.info
             let address = (i.ip.contains(":") ? "[\(i.ip)]" : i.ip) + ":\(String(i.port))"
-            let country = model.features.blocklist.country(for: i.ip).map { "\(CountryDatabase.flag($0)) \($0)" }
+            let country = model.country(for: i.ip).map { "\(CountryDatabase.flag($0)) \($0)" }
             let flags = [p.isLocal ? "local network" : nil, i.isIncoming ? "incoming" : "outgoing", i.isUTP ? "µTP" : "TCP",
                          i.isEncrypted ? "encrypted" : nil, i.isSeed ? "seed" : nil].compactMap { $0 }
             return [i.client.isEmpty ? address : i.client,
@@ -442,7 +441,12 @@ struct SwarmRenderer {
         let shape = Path(roundedRect: rect, cornerRadius: 9)
         let tint = t.status.downloadRate > t.status.uploadRate ? Self.down : Self.up
         ctx.opacity = opacity
-        ctx.fill(shape, with: .color(Color(nsColor: .windowBackgroundColor).opacity(0.95)))
+        #if os(macOS)
+        let background = Color(nsColor: .windowBackgroundColor)
+        #else
+        let background = Color(uiColor: .systemBackground)
+        #endif
+        ctx.fill(shape, with: .color(background.opacity(0.95)))
         ctx.stroke(shape, with: .color(tint.opacity(0.7)), lineWidth: hovered == t.id ? 2.5 : 1.2)
         ctx.draw(title, in: CGRect(x: rect.minX + 9, y: rect.minY + 5, width: width - 18, height: titleSize.height))
         ctx.draw(detail, in: CGRect(x: rect.minX + 9, y: rect.minY + 5 + titleSize.height, width: width - 18, height: detailSize.height))
