@@ -77,8 +77,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct RiptideCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("listMode") private var listMode: ListMode = .compact
 
     var body: some Commands {
+        CommandGroup(before: .sidebar) {
+            Picker("List Style", selection: $listMode) {
+                Text("Compact List").tag(ListMode.compact).keyboardShortcut("1")
+                Text("Detailed List").tag(ListMode.detailed).keyboardShortcut("2")
+                Text("Grid").tag(ListMode.grid).keyboardShortcut("3")
+            }
+            .pickerStyle(.inline)
+            Divider()
+        }
         CommandGroup(after: .newItem) {
             Button("Add Torrent File…") { Panels.chooseTorrents(model) }
                 .keyboardShortcut("o")

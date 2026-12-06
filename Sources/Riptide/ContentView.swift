@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
+    @AppStorage("listMode") private var listMode: ListMode = .compact
 
     var body: some View {
         @Bindable var model = model
@@ -21,7 +22,11 @@ struct ContentView: View {
                 if let conflict = model.connectivity.report?.conflict {
                     PortConflictBanner(conflict: conflict)
                 }
-                TorrentTable(confirmRemove: $confirmRemove)
+                switch listMode {
+                case .compact: TorrentTable(confirmRemove: $confirmRemove)
+                case .detailed: DetailedTorrentList(confirmRemove: $confirmRemove)
+                case .grid: TorrentGrid(confirmRemove: $confirmRemove)
+                }
                 StatusBar()
             }
             // A content-independent minimum size: if the detail column's minimum followed its
@@ -95,12 +100,46 @@ struct ContentView: View {
             Button { confirmRemove = (model.selection, false) } label: { Label("Remove", systemImage: "trash") }
                 .disabled(model.selection.isEmpty)
             Divider()
+            Picker("View", selection: $listMode) {
+                Label("Compact", systemImage: "list.bullet").tag(ListMode.compact)
+                Label("Detailed", systemImage: "rectangle.grid.1x2").tag(ListMode.detailed)
+                Label("Grid", systemImage: "square.grid.2x2").tag(ListMode.grid)
+            }
+            .pickerStyle(.segmented)
+            .help("Compact table, detailed rows or cards (⌘1 / ⌘2 / ⌘3)")
+            if listMode != .compact { sortMenu }
+            Divider()
             Toggle(isOn: Binding(get: { model.settings.altSpeedEnabled }, set: { model.settings.altSpeedEnabled = $0 })) {
                 Label("Speed Limit", systemImage: "tortoise")
             }
             .help("Alternative speed limits")
             Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
         }
+    }
+
+    private var sortMenu: some View {
+        let current = SortKey.matching(model.sortOrder.first)
+        let order = model.sortOrder.first?.order ?? .reverse
+        return Menu {
+            Picker("Sort by", selection: Binding(
+                get: { current ?? .added },
+                set: { model.sortOrder = [$0.natural] })) {
+                ForEach(SortKey.menuCases) { Text($0.label).tag($0) }
+                if let current, !SortKey.menuCases.contains(current) { Text(current.label).tag(current) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Picker("Order", selection: Binding(
+                get: { order },
+                set: { model.sortOrder = [(current ?? .added).comparator($0)] })) {
+                Text("Ascending").tag(SortOrder.forward)
+                Text("Descending").tag(SortOrder.reverse)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .help("Sort the list")
     }
 
     private func offerTransmissionImportOnce() {

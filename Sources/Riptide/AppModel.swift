@@ -104,6 +104,7 @@ struct TorrentRow: Identifiable, Hashable {
     let savePath: String
     let trackerError: String
     let isComplete: Bool
+    let uploaded: Int64           // rounded to 10 MB
 
     var stateLabel: String { statusText }
 
@@ -124,6 +125,7 @@ struct TorrentRow: Identifiable, Hashable {
         error = t.error
         self.trackerError = trackerError ?? ""
         isComplete = t.hasMetadata && t.remaining == 0
+        uploaded = t.uploaded / 10_485_760 * 10_485_760
         downloadRate = t.downloadRate / 1024 * 1024
         uploadRate = t.uploadRate / 1024 * 1024
         eta = t.eta ?? Int.max
@@ -202,7 +204,8 @@ final class AppModel {
     var sidebarSelection: SidebarItem? = .status(.all)
     var selection: Set<String> = []
     var searchText = ""
-    var sortOrder: [KeyPathComparator<TorrentRow>] = [KeyPathComparator(\.added, order: .reverse)]
+    /// Shared by all list modes and remembered across launches.
+    var sortOrder: [KeyPathComparator<TorrentRow>] = SortKey.loadOrder() { didSet { SortKey.save(sortOrder) } }
     var showInspector = true
     var inspectorTab: InspectorTab = .general
     private(set) var details: TorrentDetails?
@@ -578,6 +581,14 @@ final class AppModel {
     }
 
     func pause(_ ids: Set<String>) { ids.forEach { session?.pause($0) } }
+
+    /// Double-click on a torrent: select it and show its details.
+    func openInspector(for ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        selection = ids
+        inspectorTab = .general
+        showInspector = true
+    }
     func recheck(_ ids: Set<String>) { ids.forEach { session?.recheck($0) } }
     func reannounce(_ ids: Set<String>) { ids.forEach { session?.reannounce($0) } }
     func moveInQueue(_ ids: Set<String>, _ move: TorrentSession.QueueMove) { ids.forEach { session?.moveInQueue($0, move) } }
