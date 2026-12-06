@@ -266,6 +266,13 @@ struct SwarmRenderer {
     var showCenter = true
     let time: TimeInterval
 
+    /// Peers per torrent that get a client/speed label: all of them when there's room (one or two torrents),
+    /// fewer as torrents share the map, never under 4; 12 in the inspector's single-torrent map.
+    private var labelBudget: Int {
+        guard showCenter else { return 12 }
+        return max(4, min(SwarmMapView.maxPeersPerTorrent, 28 / max(1, scene.torrents.count)))
+    }
+
     /// With a hovered node, everything not connected to it fades.
     private func emphasis(_ keys: String...) -> Double {
         guard let hovered else { return 1 }
@@ -290,7 +297,7 @@ struct SwarmRenderer {
         for t in scene.torrents {
             for (rank, p) in t.peers.enumerated() {
                 guard let point = positions[p.key] else { continue }
-                let labelled = (!p.isIdle && rank < (showCenter ? 4 : 5)) || hovered == p.key
+                let labelled = (!p.isIdle && rank < labelBudget) || hovered == p.key
                 peerNode(&ctx, p, at: point, center: positions[t.id] ?? center, labelled: labelled, opacity: emphasis(p.key, t.id))
             }
         }

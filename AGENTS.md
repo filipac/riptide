@@ -226,7 +226,8 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 - **Swarm Map** (sidebar ▸ Swarm Map, inspector ▸ Map tab; `Features/Swarm/SwarmMapView.swift`,
   `TorrentKit/Features/Swarm/SwarmLayout.swift`): Canvas + TimelineView (30 fps, paused with Reduce Motion). This Mac
   in the middle, the 12 busiest active torrents on a ring, up to 14 busy peers (≥ 1 KB/s payload) fanned around each;
-  dashes flow outward green (upload) / inward blue (download), width and speed log-scaled; local peers get a teal
+  dashes flow outward green (upload) / inward blue (download), width and speed log-scaled; labels for up to
+  28/torrents peers per torrent (min 4, max 14; 12 in the Map tab); local peers get a teal
   ring; hover shows a card, clicking a torrent opens the inspector. Peers are fetched only while the map is shown
   (`AppModel.mapPeers`, one fetch per torrent shared with the LAN-upload check); the Map tab uses the inspector's
   peer list (`InspectorTab.map`), torrent in the middle, idle peers faded. Hooks: `riptide://map`,
