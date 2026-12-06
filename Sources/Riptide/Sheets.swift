@@ -100,7 +100,16 @@ struct AddTorrentSheet: View {
             entries = pending.entries.filter { if case .file = $0.source { true } else { false } }
             magnetText = pending.entries.compactMap { if case .magnet(let m) = $0.source { m } else { nil } }.joined(separator: "\n")
             shownEntry = entries.first { !$0.files.isEmpty }?.id
-            if case .group(let g) = model.sidebarSelection { group = g }
+            if case .group(let g) = model.sidebarSelection {
+                group = g
+            } else if let first = pending.entries.first {
+                // Group rules (Settings ▸ Automation) pre-select a group so its folder shows here too.
+                let source: TorrentSession.AddRequest.Source = switch first.source {
+                case .file(let url): .torrentFile(url)
+                case .magnet(let link): .magnet(link)
+                }
+                group = model.features.automation.suggestedGroup(for: source, model: model)
+            }
             startNow = model.settings.startWhenAdded
             savePath = model.savePath(for: group)
         }
