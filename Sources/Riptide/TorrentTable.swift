@@ -57,7 +57,11 @@ struct TorrentTable: View {
             TableColumn("Group", value: \TorrentRow.groupName) { Text($0.groupName).foregroundStyle(.secondary) }
                 .width(min: 50, ideal: 90)
             TableColumn("#", value: \TorrentRow.queuePosition) { row in
-                Text(row.queuePosition == Int.max ? "" : "\(row.queuePosition + 1)").monospacedDigit()
+                Text(row.queuePosition == Int.max ? (row.isComplete ? "–" : "") : "\(row.queuePosition + 1)")
+                    .monospacedDigit()
+                    .foregroundStyle(row.queuePosition == Int.max ? .secondary : .primary)
+                    .help(row.isComplete ? "Finished torrents leave the download queue; all seeds run unless the seed queue is on."
+                                         : "Position in the download queue")
             }
             .width(min: 24, ideal: 32)
             TableColumn("Added", value: \TorrentRow.added) { Text($0.added, format: .dateTime.year().month().day()).monospacedDigit() }
@@ -90,11 +94,17 @@ struct TorrentTable: View {
                     Button(g.name) { model.assign(ids, to: g.id) }
                 }
             }
-            Menu("Queue") {
-                Button("Move to Top") { model.moveInQueue(ids, .top) }
-                Button("Move Up") { model.moveInQueue(ids, .up) }
-                Button("Move Down") { model.moveInQueue(ids, .down) }
-                Button("Move to Bottom") { model.moveInQueue(ids, .bottom) }
+            // Queue order only applies to downloads: libtorrent drops finished torrents from the queue.
+            let queued = ids.filter { id in model.status(id).map { $0.remaining > 0 || !$0.hasMetadata } ?? false }
+            Menu("Download Queue") {
+                if queued.isEmpty {
+                    Text("Only downloads have a queue position")
+                } else {
+                    Button("Move to Top") { model.moveInQueue(queued, .top) }
+                    Button("Move Up") { model.moveInQueue(queued, .up) }
+                    Button("Move Down") { model.moveInQueue(queued, .down) }
+                    Button("Move to Bottom") { model.moveInQueue(queued, .bottom) }
+                }
             }
             Divider()
             Button("Verify Local Data") { model.recheck(ids) }

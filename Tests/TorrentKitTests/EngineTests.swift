@@ -139,6 +139,16 @@ struct EngineTests {
         }
         #expect(settled, "\(session.statuses().map { ($0.activity, $0.isPaused, $0.isAutoManaged) })")
 
+        // Move to Top hands the single download slot to that torrent.
+        let waiting = try #require(session.statuses().first { $0.activity == .queued })
+        session.moveInQueue(waiting.id, .top)
+        let promoted = waitUntil(timeout: 15) {
+            let st = session.statuses()
+            return st.first { $0.id == waiting.id }?.isPaused == false && st.first { $0.id == waiting.id }?.queuePosition == 0
+        }
+        #expect(promoted, "\(session.statuses().map { ($0.id.prefix(6), $0.queuePosition, $0.isPaused) })")
+        #expect(waitUntil(timeout: 10) { session.statuses().filter { !$0.isPaused }.count == 1 })
+
         // Force start the last queued one: now two run.
         let queued = try #require(session.statuses().first { $0.activity == .queued })
         session.resume(queued.id, force: true)

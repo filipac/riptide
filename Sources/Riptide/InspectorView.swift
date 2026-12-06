@@ -54,6 +54,9 @@ private struct GeneralTab: View {
                 LabeledContent("Peers", value: "\(t.connectedPeers) connected (\(t.connectedSeeds) seeds) · swarm \(t.scrapeComplete < 0 ? "?" : "\(t.scrapeComplete)") seeds / \(t.scrapeIncomplete < 0 ? "?" : "\(t.scrapeIncomplete)") peers")
                 LabeledContent("Seeding time", value: Fmt.duration(t.seedingSeconds))
                 LabeledContent("Tracker", value: t.currentTracker.isEmpty ? "–" : t.currentTracker)
+                LabeledContent("Queue", value: t.queuePosition >= 0
+                    ? "#\(t.queuePosition + 1) in the download queue"
+                    : (t.remaining == 0 ? "Not queued (finished torrents always seed unless the seed queue is on)" : "Not queued"))
                 LabeledContent("Added", value: t.addedDate.formatted())
                 if let done = t.completedDate { LabeledContent("Completed", value: done.formatted()) }
                 if t.isSeedMode { Text("Seeding without a prior hash check; pieces are verified as peers request them.").font(.caption).foregroundStyle(.secondary) }
