@@ -54,7 +54,8 @@ private struct GeneralTab: View {
                 LabeledContent("Peers", value: "\(t.connectedPeers) connected (\(t.connectedSeeds) seeds) · swarm \(t.scrapeComplete < 0 ? "?" : "\(t.scrapeComplete)") seeds / \(t.scrapeIncomplete < 0 ? "?" : "\(t.scrapeIncomplete)") peers")
                 LabeledContent("Seeding time", value: Fmt.duration(t.seedingSeconds))
                 SeedGoalInspectorRow(torrent: t)
-                LabeledContent("Tracker", value: t.currentTracker.isEmpty ? "–" : t.currentTracker)
+                // Private tracker URLs carry the passkey: never show it in full.
+                LabeledContent("Tracker", value: t.currentTracker.isEmpty ? "–" : TrackerURL.masked(t.currentTracker))
                 LabeledContent("Queue", value: t.queuePosition >= 0
                     ? "#\(t.queuePosition + 1) in the download queue"
                     : (t.remaining == 0 ? "Not queued (finished torrents always seed unless the seed queue is on)" : "Not queued"))
@@ -126,7 +127,7 @@ private struct TrackersTab: View {
                     Spacer(minLength: 4)
                     Text(label(t.status)).font(.caption).foregroundStyle(.secondary)
                 }
-                .help(t.url)
+                .help(TrackerURL.masked(t.url))
                 Text("Tier \(t.tier + 1)" + (t.seeds >= 0 ? " · \(t.seeds) seeds, \(t.peers) peers, \(t.downloaded) downloads" : ""))
                     .font(.caption).foregroundStyle(.secondary)
                 if !t.message.isEmpty {
