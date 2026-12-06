@@ -149,6 +149,24 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   so they don't appear in `CGWindowList`; the owner uses a menu bar manager that may hide new items. A MenuBarExtra
   label shows only its first Image (as a template) plus Text, so the green activity dot is drawn into one non-template
   NSImage whose drawing handler uses `labelColor` (resolves to the menu bar's appearance; verified on a dark bar).
+- **Menu bar panel closing** (`MenuBarPanelControl`): the MenuBarExtra panel only closes itself when it resigns
+  key, and it often never became key, so outside clicks (global + local mouse monitors while it's shown) and the
+  buttons that open windows close it via `NSStatusBarButton.performClick` (keeps SwiftUI's presented state in sync;
+  ordering the window out left it "open" and the next icon click did nothing). Not exercised with real clicks yet.
+- **Mini window** (`MiniWindow.swift`, ⇧⌘M, toolbar, menu bar panel, `riptide://window/mini`): an `NSPanel`
+  (`.utilityWindow`, subrole `AXFloatingWindow`, no full-screen button) hosting `MiniWindowView`; Active/All filter
+  (`miniShowAll`), pin (`miniPinned`, on by default → `.floating` level; unpinned, AeroSpace re-tiling covers it), mode survives relaunch (`miniWindowOpen`), frame autosave
+  `RiptideMiniWindow`. Doesn't keep the Dock icon. **AeroSpace gotcha**: its `nonidempotentNativeTabSwapHeuristic`
+  treats "one window of an app gone + one new" within one refresh as a native tab switch and gives the new window
+  the old one's tile (and `on-window-detected` never runs). So swaps never close the outgoing window directly:
+  `MiniWindowController.retire` makes it transparent/click-through and closes it 1 s later. Verified with
+  `aerospace list-windows` (mini = floating, main = tiled both ways).
+- **Appearance** (`Appearance.swift`, Settings ▸ General): System / Light / Dark via `NSApp.appearance`, default
+  `appearance` key.
+- **Session transfer**: status bar shows `sessionCounters` payload next to the speeds; per torrent, `AppModel`
+  keeps each torrent's lifetime counters at first sight (`sessionBaseline`) because libtorrent's session counters
+  reset on pause. Compact table has `TableColumnCustomization` (header right-click hides/shows, drag reorders,
+  JSON in the `tableColumns` default); Session Download/Upload columns are hidden by default.
 - **Main window**: the inspector starts hidden (`showInspector = false`); toolbar actions are separate
   `ToolbarItemGroup`s (a `Divider` in a toolbar renders as an empty slot on the glass toolbar).
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;
@@ -201,6 +219,8 @@ The owner's router: EdgeRouter X, EdgeOS v3.0.1, `ubnt@192.168.1.1` with key aut
 
 ## Verification hooks
 
+- `riptide://window/mini` toggles the mini window. Accessibility is granted to the terminal, so a small AXUIElement
+  script can read window subroles/sizes; `aerospace debug-windows --window-id <id>` shows how AeroSpace classified one.
 - `open riptide://connectivity/test` (Test Now), `riptide://connectivity/retry` (Retry listening),
   `riptide://settings/<general|transfers|speed|network|identity>`, `riptide://stats`, `riptide://window/open|close`.
 - `RIPTIDE_DEBUG_ROWS=1` logs table row churn; `NSRunningApplication.activationPolicy` shows Dock vs menu-bar mode.
