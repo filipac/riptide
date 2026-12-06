@@ -59,6 +59,11 @@ struct ContentView: View {
         .sheet(item: $model.editingGroup) { group in
             GroupEditorSheet(group: group)
         }
+        .sheet(isPresented: Binding(
+            get: { model.features.trackers.editorIDs != nil },
+            set: { if !$0 { model.features.trackers.editorIDs = nil } })) {
+            TrackerEditorSheet()
+        }
         .alert("Remove \(confirmRemove?.ids.count ?? 0) torrent(s)?", isPresented: Binding(
             get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
             if let c = confirmRemove {

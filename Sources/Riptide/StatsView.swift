@@ -51,6 +51,7 @@ struct StatsView: View {
                              detail: "per torrent")
                 }
 
+                HistoryChartsSection()
                 groupsTable
                 topUploaders
                 attention

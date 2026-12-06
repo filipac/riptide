@@ -13,8 +13,14 @@ struct SettingsView: View {
             SpeedSettings().tabItem { Label("Speed & Limits", systemImage: "speedometer") }.tag("speed")
             NetworkSettings().tabItem { Label("Network", systemImage: "network") }.tag("network")
             IdentitySettings().tabItem { Label("Identity", systemImage: "person.text.rectangle") }.tag("identity")
+            // Feature modules (Features/*).
+            TrackerSettingsView().tabItem { Label("Trackers", systemImage: "antenna.radiowaves.left.and.right") }.tag("trackers")
+            AutomationSettingsView().tabItem { Label("Automation", systemImage: "gearshape.2") }.tag("automation")
+            RSSSettingsView().tabItem { Label("RSS", systemImage: "dot.radiowaves.up.forward") }.tag("rss")
+            WebAPISettingsView().tabItem { Label("Remote", systemImage: "network.badge.shield.half.filled") }.tag("remote")
+            BlocklistSettingsView().tabItem { Label("Blocklist", systemImage: "hand.raised") }.tag("blocklist")
         }
-        .frame(width: 780, height: 700)
+        .frame(width: 860, height: 720)
     }
 }
 

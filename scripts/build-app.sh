@@ -109,6 +109,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# --- Extra bundle steps (scripts/bundle-steps/*.sh, run in name order with APP and ROOT set) ---
+for step in "$ROOT"/scripts/bundle-steps/*.sh; do
+  [ -x "$step" ] || continue
+  echo "Bundle step: $(basename "$step")"
+  APP="$APP" ROOT="$ROOT" "$step"
+done
+
 # --- Sign (ad-hoc; libraries first, then the app) ---
 for lib in "$APP/Contents/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
 codesign --force --sign - --identifier app.riptide.Riptide "$APP"

@@ -76,6 +76,10 @@ enum SidebarItem: Hashable {
     case status(StatusFilter)
     case group(UUID)
     case ungrouped
+    /// Torrents announcing to a tracker host (Features/Trackers).
+    case tracker(String)
+    /// A filter contributed by a feature module (`AppFeature.sidebarFilter`).
+    case feature(String)
 }
 
 /// One table row: only what the table shows, rounded to what's visible. Rows whose visible
@@ -226,6 +230,8 @@ final class AppModel {
     var errorMessage: String?
 
     let connectivity = ConnectivityMonitor()
+    /// Feature modules (Features/*). They get lifecycle, tick and event hooks from here.
+    let features = FeatureHub()
     /// SwiftUI's openSettings, handed over by the main window (AppKit's showSettingsWindow: doesn't reach the Settings scene).
     @ObservationIgnored var openSettingsAction: (() -> Void)?
     @ObservationIgnored var openStatsAction: (() -> Void)?
@@ -281,11 +287,16 @@ final class AppModel {
             MainActor.assumeIsolated { AppModel.shared.tick() }
         }
         connectivity.start(model: self)
+        // After init finishes (features may touch AppModel.shared).
+        Task { @MainActor in
+            for f in AppModel.shared.features.all { f.start(model: AppModel.shared) }
+        }
     }
 
     func shutdown() {
         log("Shutting down (\(torrents.count) torrents, saving resume data)")
         timer?.invalidate()
+        for f in features.all { f.stop(model: self) }
         applyTask?.cancel()
         flushPendingSettings()
         allTime.activeSeconds += Date().timeIntervalSince(lastActiveAccounting)
@@ -397,11 +408,16 @@ final class AppModel {
         let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
         torrents = sorted
         updateTransferring()
+        updateDownloadPriority()
         self.details = details
         for event in events {
             // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
             if case .torrentFinished(let id) = event, previous[id] != .downloading { continue }
             handle(event)
+        }
+        for f in features.all {
+            for event in events { f.handle(event, model: self) }
+            f.tick(model: self)
         }
         enforceSeedLimits()
         if Date().timeIntervalSince(lastResumeSave) > 300 {
@@ -538,6 +554,8 @@ final class AppModel {
                 if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys)) { return false }
             case .group(let g): if library.groupID(of: t.id) != g { return false }
             case .ungrouped: if library.groupID(of: t.id) != nil { return false }
+            case .tracker(let host): if !features.trackers.matches(t, host: host, model: self) { return false }
+            case .feature(let key): if !features.matches(key, t, model: self) { return false }
             case nil: break
             }
             return query.isEmpty || t.name.lowercased().contains(query)
@@ -708,7 +726,7 @@ final class AppModel {
             UserDefaults.standard.set(path.isEmpty ? "general" : String(path.dropFirst()), forKey: "settingsTab")
             NSApp.activate()
             openSettingsAction?()
-        default: log("Unknown command \(url.absoluteString)")
+        default: if !URLCommands.handle(url, model: self) { log("Unknown command \(url.absoluteString)") }
         }
     }
 

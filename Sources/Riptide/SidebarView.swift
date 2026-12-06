@@ -17,6 +17,9 @@ struct SidebarView: View {
                             .tag(SidebarItem.status(f))
                     }
                 }
+                // Feature filters (Features/Trackers, Features/Media).
+                SeedGoalSidebarRow()
+                MissingDataSidebarRow()
             }
             Section {
                 ForEach(model.library.groups) { group in
@@ -56,6 +59,7 @@ struct SidebarView: View {
                         .help("New group")
                 }
             }
+            TrackerSidebarSection()
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {

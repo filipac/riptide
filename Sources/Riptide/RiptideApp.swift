@@ -19,6 +19,18 @@ struct RiptideApp: App {
         .defaultSize(width: 1280, height: 760)
         .commands { RiptideCommands(model: model) }
 
+        Window("RSS Feeds", id: "rss") {
+            RSSWindowView()
+                .environment(model)
+        }
+        .defaultSize(width: 980, height: 640)
+
+        Window("Create Torrent", id: "create") {
+            CreateTorrentView()
+                .environment(model)
+        }
+        .windowResizability(.contentSize)
+
         Window("Statistics", id: "stats") {
             StatsView()
                 .environment(model)
@@ -94,6 +106,11 @@ struct RiptideCommands: Commands {
                 .keyboardShortcut("o")
             Button("Add Magnet Link…") { model.pendingAdd = PendingAdd(entries: []) }
                 .keyboardShortcut("u")
+            Divider()
+            Button("Create Torrent…") { openWindow(id: "create") }
+                .keyboardShortcut("n")
+            Button("RSS Feeds") { openWindow(id: "rss") }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
             Button("Import from Transmission…") { model.showTransmissionImport = true }
         }

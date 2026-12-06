@@ -231,6 +231,12 @@ struct TorrentContextMenu: View {
                 if let url = Panels.chooseFolder(title: "Move data to", start: nil) { model.setLocation(ids, to: url) }
             }
             Button("Show in Finder") { Self.showInFinder(ids, model: model) }
+            if ids.count == 1, let id = ids.first { Button("Play") { model.features.media.play(id, model: model) } }
+            Button("Locate Missing Files…") { model.features.media.locate(ids, model: model) }
+            Divider()
+            Button(ids.count == 1 ? "Copy Magnet Link" : "Copy Magnet Links") { model.features.creator.copyMagnets(ids, model: model) }
+            Button("Export .torrent…") { model.features.creator.export(ids, model: model) }
+            Button("Edit Trackers…") { model.features.trackers.edit(ids, model: model) }
             Divider()
             Button("Remove") { confirmRemove = (ids, false) }
             Button("Remove and Delete Data", role: .destructive) { confirmRemove = (ids, true) }

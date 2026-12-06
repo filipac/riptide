@@ -53,6 +53,7 @@ private struct GeneralTab: View {
                 LabeledContent("Speed", value: "↓ \(Fmt.speedAlways(t.downloadRate))  ↑ \(Fmt.speedAlways(t.uploadRate))")
                 LabeledContent("Peers", value: "\(t.connectedPeers) connected (\(t.connectedSeeds) seeds) · swarm \(t.scrapeComplete < 0 ? "?" : "\(t.scrapeComplete)") seeds / \(t.scrapeIncomplete < 0 ? "?" : "\(t.scrapeIncomplete)") peers")
                 LabeledContent("Seeding time", value: Fmt.duration(t.seedingSeconds))
+                SeedGoalInspectorRow(torrent: t)
                 LabeledContent("Tracker", value: t.currentTracker.isEmpty ? "–" : t.currentTracker)
                 LabeledContent("Queue", value: t.queuePosition >= 0
                     ? "#\(t.queuePosition + 1) in the download queue"
