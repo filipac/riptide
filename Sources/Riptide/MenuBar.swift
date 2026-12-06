@@ -8,6 +8,7 @@ enum MenuBarPrefs {
     static let enabledKey = "menuBarEnabled"          // default true
     static let hideDockKey = "menuBarHideDock"        // default true
     static let speedsKey = "menuBarSpeeds"            // default false
+    static let activityDotKey = "menuBarActivityDot"  // default false
 
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
     static var hideDock: Bool { UserDefaults.standard.object(forKey: hideDockKey) as? Bool ?? true }
@@ -35,10 +36,17 @@ struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage(MenuBarPrefs.speedsKey) private var showSpeeds = false
+    @AppStorage(MenuBarPrefs.activityDotKey) private var showDot = false
 
     var body: some View {
+        // Same rule as the Active filter: traffic in the last 10 s.
+        let active = !model.transferring.isEmpty
         HStack(spacing: 4) {
-            Image(systemName: model.transferring.isEmpty ? "water.waves" : "water.waves.and.arrow.up")
+            if showDot {
+                Image(nsImage: active ? Self.wavesWithDot : Self.waves)
+            } else {
+                Image(systemName: active ? "water.waves.and.arrow.up" : "water.waves")
+            }
             if showSpeeds {
                 Text("↓\(Fmt.speedAlways(model.totalDownloadRate)) ↑\(Fmt.speedAlways(model.totalUploadRate))")
                     .monospacedDigit()
@@ -46,6 +54,39 @@ struct MenuBarLabel: View {
         }
         // The label lives as long as the menu bar item, so it can hand out openWindow for the Dock / commands.
         .task { model.openMainWindowAction = { DockVisibility.showApp(); openWindow(id: "main") } }
+    }
+
+    // A menu bar label shows only its first image, as a monochrome template, so the dot is drawn into one
+    // full-colour image. Drawing handlers run when the status item draws, so `labelColor` resolves to the
+    // menu bar's appearance (light or dark wallpaper), not the app's.
+    private static let waves = icon(dot: false)
+    private static let wavesWithDot = icon(dot: true)
+
+    private static func icon(dot: Bool) -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "water.waves", accessibilityDescription: "Riptide")?
+            .withSymbolConfiguration(config) else { return NSImage() }
+        let glyph = symbol.size
+        let diameter: CGFloat = 6, gap: CGFloat = 3
+        let size = NSSize(width: glyph.width + (dot ? gap + diameter : 0), height: max(glyph.height, diameter))
+        let image = NSImage(size: size, flipped: false) { _ in
+            let tinted = NSImage(size: glyph, flipped: false) { rect in
+                symbol.draw(in: rect)
+                NSColor.labelColor.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: NSRect(x: 0, y: (size.height - glyph.height) / 2, width: glyph.width, height: glyph.height))
+            if dot {
+                NSColor.systemGreen.setFill()
+                NSBezierPath(ovalIn: NSRect(x: size.width - diameter, y: (size.height - diameter) / 2,
+                                            width: diameter, height: diameter)).fill()
+            }
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = dot ? "Riptide, transferring" : "Riptide"
+        return image
     }
 }
 
@@ -131,6 +172,7 @@ struct MenuBarSettingsSection: View {
     @AppStorage(MenuBarPrefs.enabledKey) private var enabled = true
     @AppStorage(MenuBarPrefs.hideDockKey) private var hideDock = true
     @AppStorage(MenuBarPrefs.speedsKey) private var speeds = false
+    @AppStorage(MenuBarPrefs.activityDotKey) private var activityDot = false
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginMessage: String?
 
@@ -141,6 +183,9 @@ struct MenuBarSettingsSection: View {
                 .disabled(!enabled)
             Toggle("Show transfer speeds next to the icon", isOn: $speeds)
                 .disabled(!enabled)
+            Toggle("Show a green dot while a torrent is active", isOn: $activityDot)
+                .disabled(!enabled)
+                .help("Active means uploading or downloading in the last 10 seconds, like the Active filter.")
             Toggle("Open at login", isOn: $openAtLogin)
                 .onChange(of: openAtLogin) { _, on in setLogin(on) }
             if let loginMessage { Text(loginMessage).font(.caption).foregroundStyle(.secondary) }
