@@ -32,7 +32,8 @@ struct StatsView: View {
                     StatCard(title: "Ratio", value: ratioText(session.uploadedPayload, session.downloadedPayload))
                     StatCard(title: "Average upload", value: Fmt.speedAlways(uptime > 0 ? Int(Double(session.uploadedPayload) / uptime) : 0))
                     StatCard(title: "Protocol overhead", value: overhead(session),
-                             detail: "\(Fmt.bytes(session.uploadedTotal + session.downloadedTotal)) on the wire")
+                             detail: "of \(Fmt.bytes(session.uploadedTotal + session.downloadedTotal)) transferred")
+                        .help("Share of traffic that isn't file data: handshakes, piece requests, have messages, keep-alives, peer exchange, DHT and tracker traffic. TCP/IP packet headers aren't counted.")
                 }
 
                 section("All time in Riptide", subtitle: "\(model.allTime.sessions) session\(model.allTime.sessions == 1 ? "" : "s") since \(model.allTime.since.formatted(date: .abbreviated, time: .omitted))") {
