@@ -159,12 +159,23 @@ struct ListenFailure: Identifiable, Hashable {
 
 struct PendingAdd: Identifiable {
     enum Source: Hashable { case file(URL), magnet(String) }
+    /// One file inside a .torrent (pad files are left out; `index` is libtorrent's file index).
+    struct FileChoice: Identifiable, Hashable {
+        var id: Int { index }
+        let index: Int
+        let path: String
+        let size: Int64
+    }
     struct Entry: Identifiable, Hashable {
         let id = UUID()
         let source: Source
         let name: String
         let size: Int64?
         let error: String?
+        /// Files in the .torrent (empty for magnets until their metadata arrives).
+        var files: [FileChoice] = []
+        /// libtorrent file count including pad files (length of a file-priority array).
+        var totalFileEntries = 0
     }
     let id = UUID()
     var entries: [Entry]
@@ -635,7 +646,12 @@ final class AppModel {
             } else if url.isFileURL {
                 do {
                     let info = try TorrentSession.readTorrentInfo(url)
-                    entries.append(.init(source: .file(url), name: info.name, size: info.totalSize, error: nil))
+                    let raw = (try? TorrentSession.readTorrentFiles(url)) ?? []
+                    let files = raw.enumerated().compactMap { i, f in
+                        f.size < 0 ? nil : PendingAdd.FileChoice(index: i, path: f.path, size: f.size)
+                    }
+                    entries.append(.init(source: .file(url), name: info.name, size: info.totalSize, error: nil,
+                                         files: files, totalFileEntries: raw.count))
                 } catch {
                     entries.append(.init(source: .file(url), name: url.lastPathComponent, size: nil, error: error.localizedDescription))
                 }
@@ -682,30 +698,42 @@ final class AppModel {
         library.group(group)?.savePath ?? settings.defaultSavePath
     }
 
-    func add(_ entries: [PendingAdd.Entry], group: UUID?, savePath: String, start: Bool) {
+    /// From the Add sheet. `filePriorities[entry.id]`: libtorrent priorities per file index (0 = skip).
+    func add(_ entries: [PendingAdd.Entry], group: UUID?, savePath: String, start: Bool,
+             filePriorities: [UUID: [Int]] = [:]) {
         var added: [String] = []
         for entry in entries where entry.error == nil {
             let source: TorrentSession.AddRequest.Source = switch entry.source {
             case .file(let url): .torrentFile(url)
             case .magnet(let link): .magnet(link)
             }
-            var req = TorrentSession.AddRequest(source: source, savePath: savePath)
-            req.startMode = start ? .queued : .paused
             do {
-                guard let r = try session?.add(req) else { continue }
-                if r.duplicate { log("Already added: \(entry.name)"); continue }
-                added.append(r.id)
-                applyPeerLimits(to: r.id)
+                let r = try addTorrent(source, group: group, savePath: savePath, start: start,
+                                       filePriorities: filePriorities[entry.id] ?? [], select: false)
+                if r.duplicate { log("Already added: \(entry.name)") } else { added.append(r.id) }
             } catch {
                 errorMessage = "Couldn't add \(entry.name): \(error.localizedDescription)"
             }
         }
-        if !added.isEmpty {
-            var lib = library
-            lib.assign(added, to: group)
-            library = lib
-            selection = Set(added)
-        }
+        if !added.isEmpty { selection = Set(added) }
+    }
+
+    /// Adds one torrent programmatically (watch folder, RSS, Web API, Add sheet).
+    /// - savePath: nil = the group's folder or the default download folder.
+    /// - filePriorities: libtorrent priority per file index (0 = don't download); empty = everything.
+    @discardableResult
+    func addTorrent(_ source: TorrentSession.AddRequest.Source, group: UUID?, savePath: String? = nil,
+                    start: Bool? = nil, filePriorities: [Int] = [], select: Bool = false) throws -> TorrentSession.AddResult {
+        guard let session else { throw EngineError.message("The torrent engine isn't running.") }
+        var req = TorrentSession.AddRequest(source: source, savePath: savePath ?? self.savePath(for: group))
+        req.startMode = (start ?? settings.startWhenAdded) ? .queued : .paused
+        req.filePriorities = filePriorities
+        let r = try session.add(req)
+        guard !r.duplicate else { return r }
+        applyPeerLimits(to: r.id)
+        library.assign([r.id], to: group)
+        if select { selection = [r.id] }
+        return r
     }
 
     // MARK: Transmission import

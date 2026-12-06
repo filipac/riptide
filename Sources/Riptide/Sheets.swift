@@ -13,6 +13,10 @@ struct AddTorrentSheet: View {
     @State private var savePath = ""
     @State private var customPath = false
     @State private var startNow = true
+    /// Per torrent, per libtorrent file index: priority (0 = skip). Missing = normal (4).
+    @State private var priorities: [UUID: [Int: Int]] = [:]
+    @State private var shownEntry: UUID?
+    @State private var magnetsPaused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,7 +33,8 @@ struct AddTorrentSheet: View {
                         else if let s = e.size { Text(Fmt.bytes(s)).foregroundStyle(.secondary).monospacedDigit() }
                     }
                 }
-                .frame(minHeight: 80, maxHeight: 200)
+                .frame(minHeight: 60, maxHeight: entries.count > 1 ? 140 : 70)
+                fileChooser
             }
             TextField("Paste magnet links (one per line)", text: $magnetText, axis: .vertical)
                 .lineLimit(2...5)
@@ -54,6 +59,10 @@ struct AddTorrentSheet: View {
                     }
                 }
                 Toggle("Start when added", isOn: $startNow)
+                if magnetText.contains("magnet:") {
+                    Toggle("Add magnet links paused so I can choose files first", isOn: $magnetsPaused)
+                        .help("A magnet link's file list arrives with its metadata; pick files in the inspector's Files tab, then start it.")
+                }
             }
             .formStyle(.columns)
             HStack {
@@ -64,7 +73,21 @@ struct AddTorrentSheet: View {
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                         .filter { $0.hasPrefix("magnet:") }
                         .map(model.magnetEntry)
-                    model.add(entries + magnets, group: group, savePath: savePath, start: startNow)
+                    let files = entries.filter { !$0.files.isEmpty }
+                    var prios: [UUID: [Int]] = [:]
+                    for e in files {
+                        var arr = Array(repeating: 4, count: max(e.totalFileEntries, e.files.count))
+                        for (i, p) in priorities[e.id] ?? [:] where i < arr.count { arr[i] = p }
+                        if arr.contains(where: { $0 != 4 }) { prios[e.id] = arr }
+                    }
+                    model.add(entries, group: group, savePath: savePath, start: startNow, filePriorities: prios)
+                    if !magnets.isEmpty {
+                        model.add(magnets, group: group, savePath: savePath, start: startNow && !magnetsPaused)
+                        if magnetsPaused {
+                            model.inspectorTab = .files
+                            model.showInspector = true
+                        }
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -72,15 +95,79 @@ struct AddTorrentSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 560)
+        .frame(width: 640)
         .onAppear {
             entries = pending.entries.filter { if case .file = $0.source { true } else { false } }
             magnetText = pending.entries.compactMap { if case .magnet(let m) = $0.source { m } else { nil } }.joined(separator: "\n")
+            shownEntry = entries.first { !$0.files.isEmpty }?.id
             if case .group(let g) = model.sidebarSelection { group = g }
             startNow = model.settings.startWhenAdded
             savePath = model.savePath(for: group)
         }
         .onChange(of: group) { if !customPath { savePath = model.savePath(for: group) } }
+    }
+}
+
+extension AddTorrentSheet {
+    /// File list with a checkbox and priority per file, for the torrent picked in the popup.
+    @ViewBuilder
+    var fileChooser: some View {
+        let withFiles = entries.filter { $0.files.count > 1 }
+        if let entry = withFiles.first(where: { $0.id == shownEntry }) ?? withFiles.first {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    if withFiles.count > 1 {
+                        Picker("Files of", selection: Binding(get: { entry.id }, set: { shownEntry = $0 })) {
+                            ForEach(withFiles) { Text($0.name).lineLimit(1).tag($0.id) }
+                        }
+                        .frame(maxWidth: 320)
+                    } else {
+                        Text("Files").font(.headline)
+                    }
+                    Spacer()
+                    Button("All") { setAll(entry, 4) }.controlSize(.small)
+                    Button("None") { setAll(entry, 0) }.controlSize(.small)
+                }
+                Table(entry.files) {
+                    TableColumn("") { f in
+                        Toggle("", isOn: Binding(
+                            get: { priority(entry, f) > 0 },
+                            set: { setPriority(entry, f, $0 ? 4 : 0) }))
+                        .labelsHidden()
+                    }
+                    .width(22)
+                    TableColumn("File") { f in
+                        Text(f.path).lineLimit(1).truncationMode(.head).help(f.path)
+                            .foregroundStyle(priority(entry, f) > 0 ? .primary : .secondary)
+                    }
+                    TableColumn("Size") { f in Text(Fmt.bytes(f.size)).monospacedDigit() }.width(75)
+                    TableColumn("Priority") { f in
+                        Picker("", selection: Binding(get: { priority(entry, f) }, set: { setPriority(entry, f, $0) })) {
+                            Text("Skip").tag(0)
+                            Text("Low").tag(1)
+                            Text("Normal").tag(4)
+                            Text("High").tag(7)
+                        }
+                        .labelsHidden()
+                    }
+                    .width(90)
+                }
+                .frame(height: min(260, CGFloat(entry.files.count) * 24 + 30))
+                let chosen = entry.files.filter { priority(entry, $0) > 0 }
+                Text("Downloading \(chosen.count) of \(entry.files.count) files · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.size })) of \(Fmt.bytes(entry.files.reduce(0) { $0 + $1.size }))")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+
+    func priority(_ e: PendingAdd.Entry, _ f: PendingAdd.FileChoice) -> Int { priorities[e.id]?[f.index] ?? 4 }
+
+    func setPriority(_ e: PendingAdd.Entry, _ f: PendingAdd.FileChoice, _ p: Int) {
+        priorities[e.id, default: [:]][f.index] = p
+    }
+
+    func setAll(_ e: PendingAdd.Entry, _ p: Int) {
+        priorities[e.id] = Dictionary(uniqueKeysWithValues: e.files.map { ($0.index, p) })
     }
 }
 
