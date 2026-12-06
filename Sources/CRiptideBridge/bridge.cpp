@@ -106,18 +106,27 @@ bool read_file(fs::path const &p, std::vector<char> &out) {
     return bool(f);
 }
 
+/// Writes to <p>.tmp and renames it over p, so a failed write (e.g. a full disk) never replaces a good file.
+/// The close is checked too: that's where the buffered data is flushed and "no space" shows up.
 bool write_file_atomic(fs::path const &p, std::vector<char> const &buf) {
     fs::path tmp = p;
     tmp += ".tmp";
+    std::error_code ec;
+    bool ok = false;
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(buf.data(), static_cast<std::streamsize>(buf.size()));
-        if (!f) return false;
+        if (f) {
+            f.write(buf.data(), static_cast<std::streamsize>(buf.size()));
+            f.close();
+            ok = !f.fail();
+        }
     }
-    std::error_code ec;
-    fs::rename(tmp, p, ec);
-    return !ec;
+    if (ok) {
+        fs::rename(tmp, p, ec);
+        if (!ec) return true;
+    }
+    fs::remove(tmp, ec);
+    return false;
 }
 
 lt::torrent_handle find(rt_session *s, const char *id) {

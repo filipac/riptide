@@ -130,6 +130,8 @@ public final class TorrentSession: @unchecked Sendable {
     /// libtorrent looks for the files, keeps the saved progress without hashing everything again.
     public func restoreSavedTorrents(movedPath: ((String) -> String?)? = nil) -> (restored: [String], failed: [(file: String, error: String)]) {
         let files = (try? FileManager.default.contentsOfDirectory(at: resumeDirectory, includingPropertiesForKeys: nil)) ?? []
+        // Left by a write that failed (e.g. a full disk) in older versions; the .fastresume next to it is intact.
+        for url in files where url.pathExtension == "tmp" { try? FileManager.default.removeItem(at: url) }
         var restored: [String] = []
         var failed: [(String, String)] = []
         for url in files where url.pathExtension == "fastresume" {
