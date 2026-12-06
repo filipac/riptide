@@ -309,6 +309,7 @@ final class PadModel: SwarmMapSource {
                 model.updateTransferring()
                 model.retryManualPeers()
                 model.updateIdleTimer()
+                model.logProgress()
                 model.continuation.tick()
                 model.liveActivity.tick(model: model)
             }
@@ -442,6 +443,28 @@ final class PadModel: SwarmMapSource {
               let plain = try? JSONDecoder().decode([String: [String]].self, from: data) else { return }
         let port = settings.peerPort
         manualPeers = plain.mapValues { $0.compactMap { PeerAddress($0, defaultPort: port) } }.filter { !$0.value.isEmpty }
+    }
+
+    @ObservationIgnored private var lastProgressLog = Date.distantPast
+
+    /// Every 30 s while something downloads: how it's doing, in the foreground vs. in the background (iPadOS gives
+    /// background work a lower priority), so slowdowns can be measured from the log.
+    private func logProgress() {
+        let active = DownloadContinuation.downloading(self)
+        guard !active.isEmpty, Date().timeIntervalSince(lastProgressLog) >= 30 else { return }
+        lastProgressLog = Date()
+        let state = switch UIApplication.shared.applicationState {
+        case .active: "foreground"
+        case .inactive: "inactive"
+        case .background: continuation.isRunning ? "background (task running)" : "background (no task)"
+        @unknown default: "unknown"
+        }
+        let wanted = active.reduce(Int64(0)) { $0 + $1.totalWanted }
+        let done = active.reduce(Int64(0)) { $0 + $1.totalWantedDone }
+        let rate = active.reduce(0) { $0 + $1.downloadRate }
+        let peers = active.reduce(0) { $0 + $1.connectedPeers }
+        PadLog.write("progress [\(state)]: \(Fmt.percent(wanted > 0 ? Double(done) / Double(wanted) : 0)) "
+            + "(\(Fmt.bytes(done)) of \(Fmt.bytes(wanted))), ↓ \(Fmt.speedAlways(rate)), \(peers) peers")
     }
 
     private func retryManualPeers() {
