@@ -126,8 +126,10 @@ void apply_required(lt::settings_pack &p) {
               lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage |
                   lt::alert_category::port_mapping | lt::alert_category::tracker);
     p.set_int(lt::settings_pack::alert_queue_size, 20000);
-    // Never silently fall back to port+1: the user forwards one specific port.
+    // Never silently move off the configured port (neither to port+1 nor to an OS-chosen
+    // port): the user forwards one specific port, so a collision must surface as an error.
     p.set_int(lt::settings_pack::max_retry_port_bind, 0);
+    p.set_bool(lt::settings_pack::listen_system_port_fallback, false);
 }
 
 bool all_files_present(lt::torrent_info const &ti, std::string const &save_path,

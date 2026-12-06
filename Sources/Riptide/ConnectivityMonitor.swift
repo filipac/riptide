@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Network
 import Observation
+import SystemConfiguration
 import TorrentKit
 
 /// Runs the reachability diagnostics: who owns the peer port, which addresses Riptide
@@ -28,6 +29,8 @@ final class ConnectivityMonitor {
     @ObservationIgnored private var lastPathSignature = ""
     @ObservationIgnored private let checker: PortChecking = TransmissionPortChecker()
     @ObservationIgnored private var store: JSONStore<ConnectivityMemory>?
+    @ObservationIgnored private var addressWatcher: SCDynamicStore?
+    @ObservationIgnored private var lastAddressSignature = ""
 
     init() {
         memory = ConnectivityMemory()
@@ -49,6 +52,8 @@ final class ConnectivityMonitor {
         monitor.start(queue: DispatchQueue(label: "riptide.path"))
         pathMonitor = monitor
 
+        watchAddresses()
+
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AppModel.shared.connectivity.schedule(.wake, after: 8) }
@@ -57,6 +62,38 @@ final class ConnectivityMonitor {
             MainActor.assumeIsolated { AppModel.shared.connectivity.schedule(.periodic, after: 0) }
         }
         schedule(.launch, after: 4)
+    }
+
+    /// NWPathMonitor reports interfaces coming and going, but not a new IPv6 prefix on the same
+    /// interface. configd's per-interface IPv4/IPv6 keys change for both, so watch those too.
+    private func watchAddresses() {
+        lastAddressSignature = Self.addressSignature()
+        guard let store = SCDynamicStoreCreate(nil, "Riptide.addresses" as CFString, { _, _, _ in
+            MainActor.assumeIsolated { AppModel.shared.connectivity.addressesMayHaveChanged() }
+        }, nil) else { return }
+        let patterns = ["State:/Network/Interface/[^/]+/IPv6", "State:/Network/Interface/[^/]+/IPv4",
+                        "State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] as CFArray
+        SCDynamicStoreSetNotificationKeys(store, nil, patterns)
+        if let source = SCDynamicStoreCreateRunLoopSource(nil, store, 0) {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        addressWatcher = store
+    }
+
+    /// Global and LAN addresses only; link-local churn doesn't matter for reachability.
+    private static func addressSignature() -> String {
+        NetworkInspector.addresses()
+            .filter { !$0.isLoopback && ($0.isGlobalIPv6 || $0.isUsableIPv4) && !$0.flags.contains(.tentative) }
+            .map { "\($0.interface)|\($0.address)|\($0.flags.rawValue & InterfaceAddress.Flags([.temporary, .deprecated]).rawValue)" }
+            .sorted().joined(separator: ",")
+    }
+
+    private func addressesMayHaveChanged() {
+        let signature = Self.addressSignature()
+        guard signature != lastAddressSignature else { return }
+        lastAddressSignature = signature
+        model?.log("Network addresses changed; rechecking")
+        schedule(.networkChange, after: 4)
     }
 
     private func pathChanged(_ signature: String) {
@@ -229,7 +266,7 @@ final class ConnectivityMonitor {
         guard let report else { return ("Checking connectivity…", .neutral) }
         if let c = report.conflict {
             let who = c.holders.first?.name ?? "another app"
-            return ("Port \(report.port) in use by \(who)", .bad)
+            return ("in use by \(who)", .bad)
         }
         let ok = report.allEndpoints.filter(\.verifiedForRiptide).map { $0.kind == .ipv4 ? "IPv4" : "IPv6" }
         if !ok.isEmpty { return ("Reachable on \(Array(Set(ok)).sorted().joined(separator: " + "))", .good) }

@@ -150,3 +150,34 @@ struct EngineTests {
         #expect(waitUntil(timeout: 10) { session.statuses().first { $0.id == ids[0] }?.activity == .paused })
     }
 }
+
+/// A taken port must fail loudly instead of libtorrent quietly picking another one.
+@Test func occupiedPortFailsInsteadOfFallingBack() throws {
+    let root = try makeTempDir("port")
+    defer { try? FileManager.default.removeItem(at: root) }
+    // Occupy a loopback port with a plain listening socket.
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    addr.sin_port = 0
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) } }
+    listen(fd, 1)
+    _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+    let port = Int(UInt16(bigEndian: addr.sin_port))
+
+    var settings = loopbackSettings()
+    settings["listen_interfaces"] = "127.0.0.1:\(port)"
+    let session = try TorrentSession(stateDirectory: root, settings: settings)
+    defer { session.close() }
+    var events: [EngineEvent] = []
+    let failed = waitUntil(timeout: 10) {
+        events += session.pollEvents()
+        return events.contains { if case .listenFailed(_, let p, _, let code, _) = $0 { p == port && code == Int(EADDRINUSE) } else { false } }
+    }
+    #expect(failed, "expected EADDRINUSE on \(port), got \(events)")
+    #expect(!events.contains { if case .listenSucceeded = $0 { true } else { false } }, "no fallback port")
+    #expect(PortOwnership.listeners(port: port).contains { $0.pid == getpid() && $0.proto == .tcp })
+}

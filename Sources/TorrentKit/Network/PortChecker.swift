@@ -28,11 +28,15 @@ public protocol PortChecking: Sendable {
 /// Transmission's public port checker: GET https://portcheck.transmissionbt.com/<port>
 /// connects back to the request's source address and answers "1" or "0".
 public struct TransmissionPortChecker: PortChecking {
-    public let host = "portcheck.transmissionbt.com"
+    public let host: String
     public let timeout: TimeInterval
     public var serviceName: String { host }
 
-    public init(timeout: TimeInterval = 20) { self.timeout = timeout }
+    /// RIPTIDE_PORTCHECK_HOST overrides the service (used to test the "checker unavailable" path).
+    public init(host: String? = nil, timeout: TimeInterval = 20) {
+        self.host = host ?? ProcessInfo.processInfo.environment["RIPTIDE_PORTCHECK_HOST"] ?? "portcheck.transmissionbt.com"
+        self.timeout = timeout
+    }
 
     public func checkTCP(port: Int, sourceAddress: String, family: IPFamily, interface: String?) async -> PortCheckResult {
         let request = "GET /\(port) HTTP/1.1\r\nHost: \(host)\r\nUser-Agent: Riptide-portcheck/1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
@@ -41,9 +45,27 @@ public struct TransmissionPortChecker: PortChecking {
             family: family, interfaceName: interface, timeout: timeout)
         switch response {
         case .failure(let error):
-            return PortCheckResult(outcome: .couldNotVerify, detail: "\(host) unreachable from \(sourceAddress): \(error.localizedDescription)")
+            return PortCheckResult(outcome: .couldNotVerify,
+                                   detail: "\(host) unreachable from \(sourceAddress): \(Self.describe(error))")
         case .success(let data):
             return Self.interpret(data, host: host)
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        guard let nw = error as? NWError else { return error.localizedDescription }
+        switch nw {
+        case .dns(let code): return "DNS lookup failed (\(code == -65554 ? "no such host" : "error \(code)"))"
+        case .posix(let code):
+            switch code {
+            case .ECONNREFUSED: return "connection refused"
+            case .ETIMEDOUT: return "timed out"
+            case .ENETUNREACH, .EHOSTUNREACH: return "no route to the service from this address"
+            case .EADDRNOTAVAIL: return "this address is no longer assigned to the Mac"
+            default: return "network error \(code.rawValue) (\(code))"
+            }
+        case .tls(let status): return "TLS error \(status)"
+        default: return nw.debugDescription
         }
     }
 

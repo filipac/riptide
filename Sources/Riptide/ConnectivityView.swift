@@ -30,7 +30,7 @@ struct ConnectivityView: View {
                 }
                 if let stale = report.staleFirewall { StaleBox(stale: stale) }
                 if let suggestion = report.ipv6RuleSuggestion {
-                    GroupBox("Allow the stable address in the IPv6 firewall") {
+                    Card(title: "Allow the stable address in the IPv6 firewall") {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Riptide is listening on \(report.ipv6Stable?.localAddress ?? "") but the check couldn't connect. If no rule allows it yet, this EdgeRouter rule would:")
                                 .font(.caption)
@@ -46,7 +46,7 @@ struct ConnectivityView: View {
                     }
                 }
                 if let forward = report.manualForward {
-                    GroupBox("IPv4 port forward") {
+                    Card(title: "IPv4 port forward") {
                         CommandBlock(text: forward)
                     }
                 }
@@ -70,7 +70,7 @@ private struct ConflictBox: View {
     @State private var newPort = ""
 
     var body: some View {
-        GroupBox {
+        Card {
             VStack(alignment: .leading, spacing: 8) {
                 Label(conflict.message, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 if !conflict.failedAddresses.isEmpty {
@@ -91,7 +91,7 @@ private struct ConflictBox: View {
 private struct ListenersBox: View {
     let report: ConnectivityReport
     var body: some View {
-        GroupBox(String("Listening on port \(report.port)")) {
+        Card(title: String("Listening on port \(report.port)")) {
             if report.listeners.isEmpty {
                 Text("Riptide has no socket on this port.").foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +138,7 @@ private struct EndpointBox: View {
     let report: ConnectivityReport
 
     var body: some View {
-        GroupBox {
+        Card {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(title).bold()
@@ -208,7 +208,7 @@ struct VerdictBadge: View {
 private struct StaleBox: View {
     let stale: StaleFirewallWarning
     var body: some View {
-        GroupBox {
+        Card {
             VStack(alignment: .leading, spacing: 6) {
                 Label("The IPv6 firewall rule may be stale", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange).bold()
@@ -235,5 +235,26 @@ enum PortPicker {
             if PortOwnership.listeners(port: p).isEmpty { return p }
         }
         return Int.random(in: 20000...60000)
+    }
+}
+
+/// A rounded card. GroupBox overflows its row inside a grouped Form on macOS, clipping the edges.
+struct Card<Content: View>: View {
+    var title: String?
+    @ViewBuilder var content: Content
+
+    init(title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title { Text(title).font(.subheadline.bold()) }
+            content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
     }
 }
