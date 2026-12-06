@@ -141,10 +141,6 @@ struct MenuBarPanel: View {
                 Button("Open Riptide") { MenuBarPanelControl.close(); model.switchToMainWindow() }
                 Button("Statistics") { MenuBarPanelControl.close(); DockVisibility.showApp(); openWindow(id: "stats") }
                 Spacer()
-                Button { MenuBarPanelControl.close(); model.switchToMiniWindow() } label: {
-                    Image(systemName: "pip.enter")
-                }
-                .help("Mini window with the active torrents (⇧⌘M)")
                 Toggle(isOn: Binding(get: { model.settings.prioritizeDownloads }, set: { model.settings.prioritizeDownloads = $0 })) {
                     Image(systemName: "arrow.down.to.line")
                 }
@@ -163,6 +159,10 @@ struct MenuBarPanel: View {
                     if anyRunning { model.pause(ids) } else { model.start(ids) }
                 }
                 Spacer()
+                Button { MenuBarPanelControl.close(); model.switchToMiniWindow() } label: {
+                    Image(systemName: "pip.enter")
+                }
+                .help("Mini window with the active torrents (⇧⌘M)")
                 Button("Settings…") { MenuBarPanelControl.close(); DockVisibility.showApp(); openSettings() }
                 Button("Quit") { NSApp.terminate(nil) }
             }
@@ -170,26 +170,37 @@ struct MenuBarPanel: View {
         .padding(12)
         .frame(width: 330)
         .background(WindowReader { MenuBarPanelControl.panel = $0 })
-        .onAppear { MenuBarPanelControl.startWatchingClicks() }
+        .onAppear { MenuBarPanelControl.didAppear() }
         .onDisappear { MenuBarPanelControl.stopWatchingClicks() }
     }
 }
 
 /// Closing the MenuBarExtra panel ourselves (SwiftUI has no API for it on macOS 14).
 ///
-/// The panel only closes on its own when it loses key status, and it isn't always key (the app may not be
-/// active when the icon is clicked), so clicks elsewhere sometimes left it open. Clicks outside it now close it,
-/// and so do the buttons that open a window. Closing goes through the status item's own button so SwiftUI's
-/// presented state stays in sync; hiding the window directly would leave it "open" and the next click on the
-/// icon would do nothing.
+/// SwiftUI closes the panel, keeping its state and the icon highlight in sync, when the panel loses key status
+/// or the user clicks the icon. Two problems on macOS 27: the panel opened without becoming key (so clicks
+/// elsewhere didn't close it), and the icon can't be clicked programmatically (NSStatusBarButton has no
+/// target/action; performClick and synthetic events do nothing). So the panel is made key when it appears, and
+/// buttons that open a window hide it directly; the icon may then stay highlighted until the next click.
 @MainActor
 enum MenuBarPanelControl {
     static weak var panel: NSWindow?
     private static var monitors: [Any] = []
 
+    static func didAppear() {
+        startWatchingClicks()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let panel, panel.isVisible, !panel.isKeyWindow else { return }
+                NSApp.activate()
+                panel.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
     static func close() {
         guard let panel, panel.isVisible else { return }
-        if let button = statusButton() { button.performClick(nil) } else { panel.orderOut(nil) }
+        panel.orderOut(nil)
     }
 
     static func startWatchingClicks() {
@@ -213,20 +224,6 @@ enum MenuBarPanelControl {
     static func stopWatchingClicks() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
-    }
-
-    private static func statusButton() -> NSStatusBarButton? {
-        for window in NSApp.windows where String(describing: type(of: window)).contains("StatusBar") {
-            if let button = findButton(in: window.contentView) { return button }
-        }
-        return nil
-    }
-
-    private static func findButton(in view: NSView?) -> NSStatusBarButton? {
-        guard let view else { return nil }
-        if let button = view as? NSStatusBarButton { return button }
-        for sub in view.subviews { if let found = findButton(in: sub) { return found } }
-        return nil
     }
 }
 

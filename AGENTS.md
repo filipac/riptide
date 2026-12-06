@@ -181,10 +181,12 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   so they don't appear in `CGWindowList`; the owner uses a menu bar manager that may hide new items. A MenuBarExtra
   label shows only its first Image (as a template) plus Text, so the green activity dot is drawn into one non-template
   NSImage whose drawing handler uses `labelColor` (resolves to the menu bar's appearance; verified on a dark bar).
-- **Menu bar panel closing** (`MenuBarPanelControl`): the MenuBarExtra panel only closes itself when it resigns
-  key, and it often never became key, so outside clicks (global + local mouse monitors while it's shown) and the
-  buttons that open windows close it via `NSStatusBarButton.performClick` (keeps SwiftUI's presented state in sync;
-  ordering the window out left it "open" and the next icon click did nothing). Not exercised with real clicks yet.
+- **Menu bar panel closing** (`MenuBarPanelControl`): SwiftUI closes the MenuBarExtra panel (state + icon highlight
+  in sync) only when it resigns key or the icon is clicked. On macOS 27 the panel opened without becoming key, so
+  it's made key on appear (outside clicks now close it natively). The icon can't be clicked from code: the real
+  NSStatusBarButton has no target/action, performClick and posted mouse events do nothing, and every display has a
+  replica NSStatusBarWindow. Buttons that open windows therefore `orderOut` the panel; the icon may stay highlighted
+  until the next click (the owner accepted that). `riptide://debug/windows` logs every window to riptide.log.
 - **Mini window** (`MiniWindow.swift`, ⇧⌘M, toolbar, menu bar panel, `riptide://window/mini`): an `NSPanel`
   (`.utilityWindow`, subrole `AXFloatingWindow`, no full-screen button) hosting `MiniWindowView`; Active/All filter
   (`miniShowAll`), pin (`miniPinned`, on by default → `.floating` level; unpinned, AeroSpace re-tiling covers it), mode survives relaunch (`miniWindowOpen`), frame autosave
@@ -256,7 +258,7 @@ The owner's router: EdgeRouter X, EdgeOS v3.0.1, `ubnt@192.168.1.1` with key aut
 
 ## Verification hooks
 
-- `riptide://window/mini` toggles the mini window. Accessibility is granted to the terminal, so a small AXUIElement
+- `riptide://window/mini` toggles the mini window; `riptide://debug/windows` logs all windows (class, key, level, frame). Accessibility is granted to the terminal, so a small AXUIElement
   script can read window subroles/sizes; `aerospace debug-windows --window-id <id>` shows how AeroSpace classified one.
 - `open riptide://connectivity/test` (Test Now), `riptide://connectivity/retry` (Retry listening),
   `riptide://settings/<general|transfers|speed|network|identity>`, `riptide://stats`, `riptide://window/open|close`.

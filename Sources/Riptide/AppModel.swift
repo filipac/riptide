@@ -989,6 +989,11 @@ final class AppModel {
             openMainWindowAction?()
         case ("window", "/mini"):
             toggleMiniWindow()
+        case ("debug", "/windows"):
+            // Verification hook: every window's class, visibility, level and frame, into riptide.log.
+            for w in NSApp.windows {
+                log("window \(String(describing: type(of: w))) visible=\(w.isVisible) key=\(w.isKeyWindow) level=\(w.level.rawValue) frame=\(w.frame) title=\(w.title)")
+            }
         case ("stats", _):
             NSApp.activate()
             openStatsAction?()
