@@ -19,10 +19,11 @@ struct SwarmMapView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = SwarmMotion()
+    @State private var slots = SwarmSlots()
     @State private var hovered: String?
 
     var body: some View {
-        let scene = SwarmScene(model: model, focus: focus)
+        let scene = SwarmScene(model: model, focus: focus, slots: slots)
         ZStack(alignment: .topLeading) {
             if scene.torrents.isEmpty || (focus != nil && scene.peerCount + scene.torrents[0].idlePeers == 0) {
                 ContentUnavailableView(focus == nil ? "Nothing Is Transferring" : "No Peers Connected",
@@ -33,7 +34,8 @@ struct SwarmMapView: View {
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
                     Canvas { ctx, size in
-                        let targets = SwarmLayout.positions(for: scene.layoutInput, in: size, torrentAtCenter: focus != nil)
+                        let targets = SwarmLayout.positions(for: scene.layoutInput, ringCapacity: scene.ringCapacity, in: size,
+                                                            torrentAtCenter: focus != nil)
                         let positions = motion.step(to: targets, parents: scene.parents, now: timeline.date)
                         SwarmRenderer(scene: scene, positions: positions, hovered: hovered, showCenter: focus == nil,
                                       time: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate).draw(in: &ctx, size: size)
@@ -58,6 +60,7 @@ struct SwarmMapView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RadialGradient(colors: [Color.accentColor.opacity(0.07), .clear], center: .center, startRadius: 20, endRadius: 600)
         )
@@ -129,19 +132,29 @@ struct SwarmScene {
     struct Torrent {
         let status: TorrentStatus
         let title: String
+        let slot: Int
+        /// In slot order (see `SwarmSlots`), not by speed: nodes keep their place.
         let peers: [Peer]
+        let peerSlots: [Int]
+        let peerCapacity: Int
         let idlePeers: Int
         var id: String { status.id }
     }
 
     let torrents: [Torrent]
+    let ringCapacity: Int
     let hiddenTorrents: Int
     let totalDown: Int
     let totalUp: Int
 
     /// Peers actually moving data.
     var peerCount: Int { torrents.reduce(0) { $0 + $1.peers.filter { !$0.isIdle }.count } }
-    var layoutInput: [SwarmLayout.Torrent] { torrents.map { SwarmLayout.Torrent(id: $0.id, peers: $0.peers.map(\.key)) } }
+    var layoutInput: [SwarmLayout.Torrent] {
+        torrents.map { t in
+            SwarmLayout.Torrent(id: t.id, slot: t.slot, peers: zip(t.peers, t.peerSlots).map { SwarmLayout.Peer(key: $0.key, slot: $1) },
+                                peerCapacity: t.peerCapacity)
+        }
+    }
     var parents: [String: String] {
         var out: [String: String] = [:]
         for t in torrents { out[t.id] = SwarmLayout.centerKey; for p in t.peers { out[p.key] = t.id } }
@@ -149,31 +162,38 @@ struct SwarmScene {
     }
 
     @MainActor
-    init(model: AppModel, focus: String? = nil) {
+    init(model: AppModel, focus: String? = nil, slots: SwarmSlots) {
         let own = model.ownAddresses
-        func node(_ t: TorrentStatus, _ all: [PeerInfo], cap: Int, includeIdle: Bool) -> Torrent {
-            let ranked = all.sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
-            let candidates = includeIdle ? ranked : ranked.filter { $0.downloadRate + $0.uploadRate >= SwarmMapView.busyRate }
-            let peers = candidates.prefix(cap).map {
-                Peer(key: "\(t.id)|\($0.id)", info: $0, isLocal: LocalNetwork.isOnLink($0.ip, addresses: own))
+        let now = Date()
+        func node(_ t: TorrentStatus, slot: Int, _ all: [PeerInfo], includeIdle: Bool) -> Torrent {
+            let candidates = includeIdle ? all : all.filter { $0.downloadRate + $0.uploadRate >= SwarmMapView.busyRate }
+            let byKey = Dictionary(candidates.map { ("\(t.id)|\($0.id)", $0) }, uniquingKeysWith: { a, _ in a })
+            let assigned = slots.peers(of: t.id, focus: focus != nil,
+                                       members: byKey.map { (key: $0.key, weight: $0.value.downloadRate + $0.value.uploadRate) }, now: now)
+            let peers = assigned.slots.compactMap { s in
+                byKey[s.key].map { Peer(key: s.key, info: $0, isLocal: LocalNetwork.isOnLink($0.ip, addresses: own)) }
             }
+            let peerSlots = assigned.slots.filter { byKey[$0.key] != nil }.map(\.slot)
             let busyShown = peers.filter { !$0.isIdle }.count
-            return Torrent(status: t, title: Self.shortTitle(t.name), peers: peers, idlePeers: max(0, all.count - busyShown))
+            return Torrent(status: t, title: Self.shortTitle(t.name), slot: slot, peers: peers, peerSlots: peerSlots,
+                           peerCapacity: assigned.capacity, idlePeers: max(0, all.count - busyShown))
         }
         if let focus {
             // Inspector ▸ Map: this torrent and every peer (idle ones faded), from the inspector's peer list.
             let peers = model.details?.id == focus ? model.details?.peers ?? [] : []
-            torrents = model.status(focus).map { [node($0, peers, cap: SwarmMapView.maxFocusPeers, includeIdle: true)] } ?? []
+            torrents = model.status(focus).map { [node($0, slot: 0, peers, includeIdle: true)] } ?? []
+            ringCapacity = 1
             hiddenTorrents = 0
             totalDown = torrents.first?.status.downloadRate ?? 0
             totalUp = torrents.first?.status.uploadRate ?? 0
             return
         }
         let active = model.torrents.filter { model.transferring.contains($0.id) }
-            .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
-        let shown = active.prefix(SwarmMapView.maxTorrents)
-        torrents = shown.map { node($0, model.mapPeers[$0.id] ?? [], cap: SwarmMapView.maxPeersPerTorrent, includeIdle: false) }
-        hiddenTorrents = active.count - shown.count
+        let ring = slots.torrents(members: active.map { (key: $0.id, weight: $0.downloadRate + $0.uploadRate) }, now: now)
+        let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+        torrents = ring.slots.compactMap { s in byID[s.key].map { node($0, slot: s.slot, model.mapPeers[$0.id] ?? [], includeIdle: false) } }
+        ringCapacity = ring.capacity
+        hiddenTorrents = active.count - torrents.count
         totalDown = model.totalDownloadRate
         totalUp = model.totalUploadRate
     }
@@ -218,6 +238,30 @@ struct SwarmScene {
                     "Torrent: \(t.title)"]
         }
         return nil
+    }
+}
+
+// MARK: - Slots
+
+/// Keeps every node in its place across updates (see `SlotAllocator`): torrents on the ring, peers in each fan.
+@MainActor
+final class SwarmSlots {
+    private var ring = SlotAllocator(tiers: [1, 2, 4, 8, SwarmMapView.maxTorrents])
+    private var fans = SlotAllocator(tiers: [6, 10, SwarmMapView.maxPeersPerTorrent])
+    private var focusFan = SlotAllocator(tiers: [8, 16, SwarmMapView.maxFocusPeers])
+
+    func torrents(members: [(key: String, weight: Int)], now: Date) -> (slots: [(key: String, slot: Int)], capacity: Int) {
+        let result = ring.assign(group: "ring", members: members, now: now)
+        fans.keep(only: Set(result.slots.map(\.key)))
+        return result
+    }
+
+    func peers(of torrent: String, focus: Bool, members: [(key: String, weight: Int)], now: Date) -> (slots: [(key: String, slot: Int)], capacity: Int) {
+        if focus {
+            focusFan.keep(only: [torrent])
+            return focusFan.assign(group: torrent, members: members, now: now)
+        }
+        return fans.assign(group: torrent, members: members, now: now)
     }
 }
 

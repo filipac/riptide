@@ -225,7 +225,10 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   rebuilt only when the id/name set changes; sidebar items `.show`, `.season`, `.collection`.
 - **Swarm Map** (sidebar ▸ Swarm Map, inspector ▸ Map tab; `Features/Swarm/SwarmMapView.swift`,
   `TorrentKit/Features/Swarm/SwarmLayout.swift`): Canvas + TimelineView (30 fps, paused with Reduce Motion). This Mac
-  in the middle, the 12 busiest active torrents on a ring, up to 14 busy peers (≥ 1 KB/s payload) fanned around each;
+  in the middle, up to 12 active torrents on a ring, up to 14 busy peers (≥ 1 KB/s payload) fanned around each.
+  Nodes are placed by slot, not speed rank (`SlotAllocator` + `SwarmSlots`): a node keeps its slot while present and
+  8 s after, newcomers take free slots (fastest first), capacity grows in tiers (ring 1/2/4/8/12, fans 6/10/14,
+  Map tab 8/16/28) and never shrinks while shown, so nothing reshuffles as speeds change (the owner asked for this);
   dashes flow outward green (upload) / inward blue (download), width and speed log-scaled; labels for up to
   28/torrents peers per torrent (min 4, max 14; 12 in the Map tab); local peers get a teal
   ring; hover shows a card, clicking a torrent opens the inspector. Peers are fetched only while the map is shown
