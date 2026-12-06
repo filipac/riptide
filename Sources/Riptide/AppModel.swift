@@ -761,6 +761,8 @@ final class AppModel {
     func addTorrent(_ source: TorrentSession.AddRequest.Source, group: UUID?, savePath: String? = nil,
                     start: Bool? = nil, filePriorities: [Int] = [], select: Bool = false) throws -> TorrentSession.AddResult {
         guard let session else { throw EngineError.message("The torrent engine isn't running.") }
+        // No group given: group rules (Features/Automation) may pick one, and with it the group's folder.
+        let group = group ?? features.automation.suggestedGroup(for: source, model: self)
         var req = TorrentSession.AddRequest(source: source, savePath: savePath ?? self.savePath(for: group))
         req.startMode = (start ?? settings.startWhenAdded) ? .queued : .paused
         req.filePriorities = filePriorities
