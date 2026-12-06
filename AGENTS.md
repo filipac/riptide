@@ -120,6 +120,16 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   received data recently, `libtorrentSettings(downloadsActive: true)` caps `upload_rate_limit` (a stricter existing
   limit wins); the cap lifts as soon as no unfinished download is left. `AppModel.updateDownloadPriority` re-applies
   only on state changes.
+- **Priority upload** (`TorrentMeta.priorityUpload`, context menu / inspector, `settings.priorityUploadOthersKBps`):
+  while a priority torrent uploaded in the last 30 s, every other torrent gets a per-torrent upload cap
+  (`UploadPriority.perTorrentCap`: the budget split over the others that are transferring; libtorrent has no
+  per-torrent peer classes) combined with its Web API limit, and the prioritize-downloads global cap is lifted.
+  Per-torrent limits persist in resume data, so caps are lifted at shutdown and all torrents are reset to their own
+  limits once per launch. LAN peers (RFC 1918, fc00::/7, fe80::/10, loopback) are in libtorrent's unlimited local
+  peer class by default; global IPv6 addresses on the same LAN are not.
+- **Add Peer…** (context menu, inspector Peers tab; `PeerAddress`, `AppModel.addPeer`): IP, [IPv6] or host name
+  (resolved with getaddrinfo), port defaults to ours. Private torrents never use LSD/DHT/PEX, so this is how they
+  reach another computer on the LAN; libtorrent accepts manual peers for private torrents.
 - **Shown rates**: libtorrent rates are decaying averages; `TorrentStatus.shownRate` reports 0 for paused torrents and
   for downloads with nothing left, so finished torrents don't linger as downloading (list, totals, cap).
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.

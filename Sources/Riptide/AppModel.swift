@@ -136,7 +136,7 @@ struct TorrentRow: Identifiable, Hashable {
     let noSeeding: Bool
 
     init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil,
-         noSeeding: Bool = false, session: (up: Int64, down: Int64) = (0, 0)) {
+         noSeeding: Bool = false, priorityUpload: Bool = false, session: (up: Int64, down: Int64) = (0, 0)) {
         self.noSeeding = noSeeding
         sessionUploaded = session.up / 1_048_576 * 1_048_576
         sessionDownloaded = session.down / 1_048_576 * 1_048_576
@@ -146,6 +146,7 @@ struct TorrentRow: Identifiable, Hashable {
         progress = (t.progress * 1000).rounded() / 1000
         activity = t.activity
         statusText = switch t.activity {
+        case .seeding where priorityUpload: t.isForced ? "Seeding (forced, priority)" : "Seeding (priority)"
         case .downloading where t.isForced: "Downloading (forced)"
         case .seeding where t.isForced: "Seeding (forced)"
         case .paused where noSeeding && t.remaining == 0 && t.hasMetadata: "Finished · not seeding"
@@ -265,6 +266,8 @@ final class AppModel {
     var showTransmissionImport = false
     var editingGroup: TorrentGroup?
     var errorMessage: String?
+    /// Torrents the Add Peer prompt is for (context menu, inspector Peers tab).
+    var addPeerTargets: Set<String>?
 
     let connectivity = ConnectivityMonitor()
     /// Feature modules (Features/*). They get lifecycle, tick and event hooks from here.
@@ -341,13 +344,15 @@ final class AppModel {
         allTime.activeSeconds += Date().timeIntervalSince(lastActiveAccounting)
         saveStats()
         saveLibrary()
+        for id in priorityCaps.keys { applyLimits(id, cap: nil) }  // before resume data is written
         session?.close()
     }
 
     func libtorrentSettings() -> [String: String] {
         appliedListen = settings.listenInterfaces(snapshot: lastSnapshot)
+        // Priority upload outranks prioritize-downloads: the others are capped per torrent instead.
         return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit,
-                                           downloadsActive: downloadPriorityActive)
+                                           downloadsActive: downloadPriorityActive && !uploadPriorityActive)
     }
 
     private func settingsDidChange(from old: EngineSettings) {
@@ -473,7 +478,9 @@ final class AppModel {
             sessionBaseline = sessionBaseline.filter { ids.contains($0.key) }
         }
         updateTransferring()
+        if !limitsReset, !sorted.isEmpty { resetPerTorrentLimits() }
         updateDownloadPriority()
+        updateUploadPriority()
         self.details = details
         for event in events {
             // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
@@ -664,6 +671,7 @@ final class AppModel {
                        stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
                        trackerError: trackerErrors[t.id],
                        noSeeding: library.torrents[t.id]?.noSeeding == true,
+                       priorityUpload: library.torrents[t.id]?.priorityUpload == true,
                        session: sessionBaseline[t.id].map { (max(0, t.uploaded - $0.up), max(0, t.downloaded - $0.down)) } ?? (0, 0))
         }
     }
@@ -684,6 +692,13 @@ final class AppModel {
     /// Prioritize-downloads mode is currently capping uploads.
     private(set) var downloadPriorityActive = false
     @ObservationIgnored private var lastDownloadTraffic: Date?
+    /// A priority-upload torrent is uploading: the others share `priorityUploadOthersKBps`, and the
+    /// prioritize-downloads cap is lifted so it doesn't slow the priority torrent.
+    private(set) var uploadPriorityActive = false
+    @ObservationIgnored private var lastPriorityUpload: Date?
+    /// Per-torrent upload caps currently applied for priority upload (id → bytes/s).
+    @ObservationIgnored private var priorityCaps: [String: Int] = [:]
+    @ObservationIgnored private var limitsReset = false
     /// Torrent id → the tracker's last rejection ("Unregistered torrent", …); cleared by a successful announce.
     private(set) var trackerErrors: [String: String] = [:]
     @ObservationIgnored private var lastTransfer: [String: Date] = [:]
@@ -691,6 +706,79 @@ final class AppModel {
 
     /// Caps uploads while a download is actually moving data (or did in the last 30 s), so a stalled
     /// download doesn't hold the cap forever.
+    private func updateUploadPriority() {
+        let now = Date()
+        let priority = torrents.filter { library.torrents[$0.id]?.priorityUpload == true && !$0.isPaused }
+        if priority.contains(where: { $0.uploadRate > 0 }) { lastPriorityUpload = now }
+        let active = !priority.isEmpty && (lastPriorityUpload.map { now.timeIntervalSince($0) < 30 } ?? false)
+        if active != uploadPriorityActive {
+            uploadPriorityActive = active
+            if downloadPriorityActive { try? session?.apply(settings: libtorrentSettings()) }  // lift/restore that cap
+            log(active ? "Priority upload: \(priority.map(\.name).joined(separator: ", ")) uploading; other torrents share \(othersBudgetKBps) KB/s"
+                       : "Priority upload idle: other torrents' upload caps lifted")
+        }
+        var caps: [String: Int] = [:]
+        if active {
+            let priorityIDs = Set(priority.map(\.id))
+            let others = torrents.filter { !priorityIDs.contains($0.id) }
+            let busy = others.filter { transferring.contains($0.id) }.count
+            let cap = UploadPriority.perTorrentCap(budgetBps: othersBudgetKBps * 1024, activeOthers: busy)
+            for t in others { caps[t.id] = cap }
+        }
+        guard caps != priorityCaps else { return }
+        for id in Set(priorityCaps.keys).union(caps.keys) where caps[id] != priorityCaps[id] { applyLimits(id, cap: caps[id]) }
+        priorityCaps = caps
+    }
+
+    /// The others' budget; with prioritize-downloads also capping, the stricter of the two.
+    var othersBudgetKBps: Int {
+        let budget = max(1, settings.priorityUploadOthersKBps)
+        return downloadPriorityActive ? min(budget, max(1, settings.prioritizedUploadKBps)) : budget
+    }
+
+    /// A torrent's limits: its own (set through the Web API) combined with a priority-upload cap.
+    private func applyLimits(_ id: String, cap: Int?) {
+        let own = features.webAPI.speedLimits[id]
+        session?.setLimits(id, downloadBps: own?.download ?? 0, uploadBps: UploadPriority.combined(own: own?.upload ?? 0, cap: cap))
+    }
+
+    /// libtorrent saves per-torrent limits in resume data, so caps left by a crash would come back: once per
+    /// launch, put every torrent back to its own limits.
+    private func resetPerTorrentLimits() {
+        limitsReset = true
+        for t in torrents { applyLimits(t.id, cap: nil) }
+    }
+
+    /// Connects the torrents to a peer typed by hand: the way to reach another computer on the LAN for private
+    /// torrents, which never use local discovery (or DHT/PEX).
+    func addPeer(_ text: String, to ids: Set<String>) {
+        guard let address = PeerAddress(text, defaultPort: settings.peerPort) else {
+            errorMessage = "“\(text)” isn't an IP address or host name (optionally followed by :port)."
+            return
+        }
+        Task {
+            let ips = await address.resolve()
+            guard !ips.isEmpty else {
+                errorMessage = "Couldn't find \(address.host) on the network."
+                return
+            }
+            var connected = 0
+            for id in ids {
+                var any = false
+                for ip in ips where session?.connectPeer(id, ip: ip, port: address.port) == true { any = true }
+                if any { connected += 1 }
+            }
+            log("Added peer \(address.host) (\(ips.joined(separator: ", ")), port \(String(address.port))) to \(connected) torrent(s)")
+        }
+    }
+
+    func setPriorityUpload(_ ids: Set<String>, _ on: Bool) {
+        var lib = library
+        for id in ids { lib.torrents[id, default: TorrentMeta()].priorityUpload = on }
+        library = lib
+        log(on ? "Priority upload on for \(ids.count) torrent(s)" : "Priority upload off for \(ids.count) torrent(s)")
+    }
+
     private func updateDownloadPriority() {
         let now = Date()
         // Downloads that still need data and aren't paused; the cap lifts as soon as there are none left.

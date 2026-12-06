@@ -20,7 +20,7 @@ struct InspectorView: View {
                     case .general: GeneralTab(t: t)
                     case .files: FilesTab(id: id, files: model.details?.id == id ? model.details?.files ?? [] : [])
                     case .trackers: TrackersTab(trackers: model.details?.id == id ? model.details?.trackers ?? [] : [])
-                    case .peers: PeersTab(peers: model.details?.id == id ? model.details?.peers ?? [] : [])
+                    case .peers: PeersTab(id: id, peers: model.details?.id == id ? model.details?.peers ?? [] : [])
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -84,6 +84,10 @@ private struct GeneralTab: View {
                 Toggle("Download in order", isOn: Binding(get: { t.isSequential }, set: { model.setSequential([t.id], $0) }))
                 Toggle("Public torrent: stop when finished, don't seed", isOn: Binding(
                     get: { meta.noSeeding }, set: { model.setNoSeeding([t.id], $0) }))
+                Toggle(isOn: Binding(get: { meta.priorityUpload }, set: { model.setPriorityUpload([t.id], $0) })) {
+                    Text("Priority upload")
+                    Text("While this torrent uploads, the others share \(model.settings.priorityUploadOthersKBps) KB/s. For copying to another computer.")
+                }
                 if meta.noSeeding && t.isPrivate {
                     Label("This torrent is private: its tracker probably expects you to seed it.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
@@ -201,12 +205,28 @@ private struct TrackersTab: View {
 
 private struct PeersTab: View {
     @Environment(AppModel.self) private var model
+    let id: String
     let peers: [PeerInfo]
     @State private var selection = Set<PeerInfo.ID>()
 
     var body: some View {
+        VStack(spacing: 0) {
+            table
+            Divider()
+            HStack {
+                Text("\(peers.count) connected").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Add Peer…") { model.addPeerTargets = [id] }
+                    .help("Connect to a computer by address, e.g. another computer on your network")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private var table: some View {
         let blocklist = model.features.blocklist
-        Table(peers, selection: $selection) {
+        return Table(peers, selection: $selection) {
             TableColumn("Address") { p in
                 Text(address(p)).lineLimit(1).truncationMode(.middle)
             }

@@ -71,6 +71,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     /// While something is downloading, cap uploads so a shared/asymmetric line keeps download speed.
     public var prioritizeDownloads = false
     public var prioritizedUploadKBps = 500
+    /// Upload budget shared by all other torrents while a priority-upload torrent uploads.
+    public var priorityUploadOthersKBps = 500
 
     // Connections (all off = unlimited by default)
     public var globalMaxConnectionsEnabled = false
@@ -268,7 +270,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
         case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
         case downloadLimitEnabled, downloadLimitKBps, uploadLimitEnabled, uploadLimitKBps, altSpeedEnabled,
-             altDownloadKBps, altUploadKBps, prioritizeDownloads, prioritizedUploadKBps
+             altDownloadKBps, altUploadKBps, prioritizeDownloads, prioritizedUploadKBps, priorityUploadOthersKBps
         case globalMaxConnectionsEnabled, globalMaxConnections, perTorrentMaxConnectionsEnabled,
              perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
              perTorrentUploadSlots
@@ -308,6 +310,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         altUploadKBps = v(.altUploadKBps, d.altUploadKBps)
         prioritizeDownloads = v(.prioritizeDownloads, d.prioritizeDownloads)
         prioritizedUploadKBps = v(.prioritizedUploadKBps, d.prioritizedUploadKBps)
+        priorityUploadOthersKBps = v(.priorityUploadOthersKBps, d.priorityUploadOthersKBps)
         globalMaxConnectionsEnabled = v(.globalMaxConnectionsEnabled, d.globalMaxConnectionsEnabled)
         globalMaxConnections = v(.globalMaxConnections, d.globalMaxConnections)
         perTorrentMaxConnectionsEnabled = v(.perTorrentMaxConnectionsEnabled, d.perTorrentMaxConnectionsEnabled)

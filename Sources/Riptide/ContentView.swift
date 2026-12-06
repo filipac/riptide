@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
+    @State private var peerAddress = ""
     @AppStorage("listMode") private var listMode: ListMode = .compact
 
     var body: some View {
@@ -76,6 +77,18 @@ struct ContentView: View {
             Text(confirmRemove?.deleteData == true
                  ? "The downloaded files will be deleted permanently."
                  : "Downloaded files stay where they are.")
+        }
+        .alert("Add Peer", isPresented: Binding(
+            get: { model.addPeerTargets != nil }, set: { if !$0 { model.addPeerTargets = nil } })) {
+            TextField("192.168.1.20:15927", text: $peerAddress)
+            Button("Connect") {
+                if let ids = model.addPeerTargets { model.addPeer(peerAddress, to: ids) }
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let n = model.addPeerTargets?.count ?? 0
+            Text("Address of a computer that has \(n == 1 ? "this torrent" : "these \(n) torrents"), e.g. 192.168.1.20:15927 or macbook.local (port defaults to \(String(model.settings.peerPort))). Private torrents can't find computers on your network by themselves.")
         }
         .alert("Riptide", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -241,7 +254,10 @@ struct StatusBar: View {
             if model.settings.altSpeedEnabled {
                 Label("Turtle", systemImage: "tortoise.fill").foregroundStyle(.orange)
             }
-            if model.downloadPriorityActive {
+            if model.uploadPriorityActive {
+                Label("Upload priority · others ↑ ≤ \(model.othersBudgetKBps) KB/s", systemImage: "arrow.up.to.line")
+                    .foregroundStyle(.green)
+            } else if model.downloadPriorityActive {
                 Label("Downloads first · ↑ ≤ \(model.settings.prioritizedUploadKBps) KB/s", systemImage: "arrow.down.to.line")
                     .foregroundStyle(.blue)
             }

@@ -195,6 +195,13 @@ private struct SpeedSettings: View {
             } footer: {
                 Text("On a shared or asymmetric connection a saturated upload slows downloads. While a torrent is downloading (data in the last 30 s), uploads are capped; full upload speed returns when downloads finish or stall.\(model.downloadPriorityActive ? " Active now." : "")")
             }
+            Section {
+                NumberField(title: "Other torrents share", value: $model.settings.priorityUploadOthersKBps, suffix: "KB/s")
+            } header: {
+                Text("Priority upload")
+            } footer: {
+                Text("Mark a torrent Priority Upload (right-click or inspector), e.g. to copy it to another computer. While it uploads (data in the last 30 s), all other torrents share this upload budget, and it isn't held back by Prioritize downloads. Peers on your local network (private IPv4 and local IPv6 addresses) are never rate limited; private torrents can't discover them, so use Add Peer… with the other computer's address.\(model.uploadPriorityActive ? " Active now." : "")")
+            }
             Section("Alternative speed (turtle)") {
                 Toggle("Use alternative limits now", isOn: $model.settings.altSpeedEnabled)
                 NumberField(title: "Download", value: $model.settings.altDownloadKBps, suffix: "KB/s")
