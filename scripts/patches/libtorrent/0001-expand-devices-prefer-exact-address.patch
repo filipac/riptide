@@ -1,0 +1,29 @@
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -315,13 +315,23 @@
+ 	{
+ 		for (auto& ep : eps)
+ 		{
+-			auto const iface = ep.device.empty()
++			// Prefer the interface that actually has this address: when two interfaces are on the same
++			// subnet (e.g. Ethernet and Wi-Fi on one LAN) the first subnet match can be the wrong one, and
++			// sockets bound to that device then fail to connect with EADDRNOTAVAIL.
++			auto iface = ep.device.empty()
+ 				? std::find_if(ifs.begin(), ifs.end(), [&](ip_interface const& ipface)
+ 					{
+-						return match_addr_mask(ipface.interface_address, ep.addr, ipface.netmask);
++						return ipface.interface_address == ep.addr;
+ 					})
+-				: std::find_if(ifs.begin(), ifs.end(), [&](ip_interface const& ipface)
++				: ifs.end();
++			if (ep.device.empty() && iface == ifs.end())
++				iface = std::find_if(ifs.begin(), ifs.end(), [&](ip_interface const& ipface)
+ 					{
++						return match_addr_mask(ipface.interface_address, ep.addr, ipface.netmask);
++					});
++			if (!ep.device.empty())
++				iface = std::find_if(ifs.begin(), ifs.end(), [&](ip_interface const& ipface)
++					{
+ 						return ipface.name == ep.device
+ 							&& match_addr_mask(ipface.interface_address, ep.addr, ipface.netmask);
+ 					});

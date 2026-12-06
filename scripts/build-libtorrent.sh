@@ -41,6 +41,7 @@ VENDOR="$ROOT/vendor"
 DL="$VENDOR/downloads"   # verified tarballs, kept across --clean
 WORK="$VENDOR/work"      # extracted sources and build trees
 STAGE="$VENDOR/stage"    # per-component install prefixes + .stamp files
+PATCHES="$(cd "$(dirname "$0")" && pwd)/patches/libtorrent"   # local libtorrent fixes
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"   # same SDK as swift build, for CMake and OpenSSL
 ARCHS="${ARCHS:-arm64 x86_64}"
@@ -136,6 +137,12 @@ build_libtorrent() {
   local out="$STAGE/libtorrent" src="$WORK/libtorrent" inst="$WORK/libtorrent-install"
   rm -rf "$out" "$src" "$inst" && mkdir -p "$src" "$out/lib"
   tar -xzf "$DL/$(basename "$LIBTORRENT_URL")" -C "$src" --strip-components 1
+  # Local fixes (scripts/patches/libtorrent/*.patch), applied in name order. See each patch for why.
+  local p
+  for p in "$PATCHES"/*.patch; do
+    [ -f "$p" ] || continue
+    patch -d "$src" -p1 --forward --silent < "$p" || die "patch failed: $(basename "$p")"
+  done
   local archs; archs="$(echo "$ARCHS" | tr ' ' ';')"
   run "$src.log" cmake -S "$src" -B "$src/build" -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -183,7 +190,8 @@ fetch "$LIBTORRENT_URL" "$LIBTORRENT_SHA256"
 
 boost_stamp="$(stamp_of boost "$BOOST_VERSION $BOOST_SHA256")"
 openssl_stamp="$(stamp_of openssl "$OPENSSL_VERSION $OPENSSL_SHA256")"
-libtorrent_stamp="$(stamp_of libtorrent "$LIBTORRENT_VERSION $LIBTORRENT_SHA256 $boost_stamp $openssl_stamp")"
+patches_sum="$(cat "$PATCHES"/*.patch 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+libtorrent_stamp="$(stamp_of libtorrent "$LIBTORRENT_VERSION $LIBTORRENT_SHA256 $boost_stamp $openssl_stamp $patches_sum")"
 final_stamp="$(echo "$boost_stamp $openssl_stamp $libtorrent_stamp $EXPECTED_DEFINES" | shasum -a 256 | cut -d' ' -f1)"
 
 if [ -f "$VENDOR/lib/.stamp" ] && [ "$(cat "$VENDOR/lib/.stamp")" = "$final_stamp" ]; then
