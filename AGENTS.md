@@ -14,6 +14,7 @@ swift build                             # debug
 swift test                              # 29 tests: unit + real loopback swarm + importer + connectivity logic
 scripts/build-app.sh                    # release build/Riptide.app → quits running Riptide, installs to /Applications, relaunches
 scripts/build-app.sh --no-install       # bundle only
+RIPTIDE_SIGN_IDENTITY="Riptide Self-Signed" scripts/build-app.sh   # sign with a (self-signed) certificate, not ad-hoc
 RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-only dry run on the real Transmission data
 ```
 

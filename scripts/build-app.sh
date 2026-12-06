@@ -120,8 +120,12 @@ for step in "$ROOT"/scripts/bundle-steps/*.sh; do
 done
 
 # --- Sign (ad-hoc; libraries first, then the app) ---
-for lib in "$APP/Contents/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
-codesign --force --sign - --identifier app.riptide.Riptide "$APP"
+# Ad-hoc by default. RIPTIDE_SIGN_IDENTITY="<certificate name>" signs with that certificate instead (e.g. a
+# self-signed code-signing certificate): builds then keep one identity, so macOS keeps Local Network / firewall
+# permissions across updates. Gatekeeper still wants Developer ID + notarization for downloaded copies.
+SIGN_ID="${RIPTIDE_SIGN_IDENTITY:--}"
+for lib in "$APP/Contents/Frameworks/"*.dylib; do [ -e "$lib" ] && codesign --force --sign "$SIGN_ID" "$lib"; done
+codesign --force --sign "$SIGN_ID" --identifier app.riptide.Riptide "$APP"
 codesign --verify --deep --strict "$APP"
 
 echo "Built $APP"
