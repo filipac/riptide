@@ -114,24 +114,57 @@ private struct TrackersTab: View {
     let trackers: [TrackerInfo]
     var body: some View {
         List(trackers) { t in
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
                     Circle().fill(color(t.status)).frame(width: 8, height: 8)
-                    Text(t.url).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    // The host first: mirrors of one tracker differ only there.
+                    Text(t.host).bold().lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(label(t.status)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Tier \(t.tier + 1) · \(label(t.status))" + (t.seeds >= 0 ? " · \(t.seeds) seeds, \(t.peers) peers, \(t.downloaded) downloads" : ""))
+                .help(t.url)
+                Text("Tier \(t.tier + 1)" + (t.seeds >= 0 ? " · \(t.seeds) seeds, \(t.peers) peers, \(t.downloaded) downloads" : ""))
                     .font(.caption).foregroundStyle(.secondary)
-                if !t.message.isEmpty { Text(t.message).font(.caption).foregroundStyle(t.status == .error ? .red : .secondary) }
+                if !t.message.isEmpty { Text(t.message).font(.caption).foregroundStyle(.red) }
+                ForEach(t.endpoints, id: \.localAddress) { e in
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: symbol(e.status)).foregroundStyle(color(e.status)).font(.caption2)
+                        Text("from \(e.localAddress)").font(.system(.caption2, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        Text(endpointText(e)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
             }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func endpointText(_ e: TrackerInfo.Endpoint) -> String {
+        switch e.status {
+        case .skipped: return e.localAddress.contains(":") ? "skipped: tracker has no IPv6 address" : "skipped: tracker not reachable from here"
+        case .working: return "announced"
+        case .updating: return "announcing…"
+        case .error: return e.message.isEmpty ? "failed" : e.message
+        case .notContacted: return "waiting (one tracker per tier; used if the others fail)"
         }
     }
 
     private func label(_ s: TrackerInfo.Status) -> String {
         switch s {
-        case .notContacted: "Not contacted yet"
+        case .notContacted: "Standby"
         case .working: "Working"
         case .updating: "Announcing…"
         case .error: "Error"
+        case .skipped: "Skipped"
+        }
+    }
+
+    private func symbol(_ s: TrackerInfo.Status) -> String {
+        switch s {
+        case .working: "checkmark.circle.fill"
+        case .updating: "arrow.triangle.2.circlepath"
+        case .error: "xmark.circle.fill"
+        case .skipped: "minus.circle"
+        case .notContacted: "circle"
         }
     }
 
@@ -140,7 +173,7 @@ private struct TrackersTab: View {
         case .working: .green
         case .updating: .blue
         case .error: .red
-        case .notContacted: .gray
+        case .notContacted, .skipped: .gray
         }
     }
 }

@@ -131,7 +131,7 @@ func loopbackSettings(identity: ClientIdentity = .default) -> [String: String] {
     s.ipv6Mode = .disabled
     s.downloadQueueEnabled = false
     s.identity = identity
-    var lt = s.libtorrentSettings(stableIPv6: [], openFileLimit: 1024)
+    var lt = s.libtorrentSettings(listenInterfaces: "127.0.0.1:0", openFileLimit: 1024)
     lt["listen_interfaces"] = "127.0.0.1:0"
     lt["allow_multiple_connections_per_ip"] = "true"
     return lt

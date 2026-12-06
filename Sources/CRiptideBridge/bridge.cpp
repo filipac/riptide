@@ -617,34 +617,46 @@ bool rt_torrent_get_trackers(rt_session *s, const char *id, void *ctx, rt_tracke
     if (!h.is_valid() || !cb) return false;
     for (auto const &ae : h.trackers()) {
         bool updating = false, working = false, failed = false;
-        std::string message;
+        std::string message, endpoints;
         int seeds = -1, peers = -1, downloaded = -1;
         for (auto const &ep : ae.endpoints) {
+            // Per listen socket: worst/best state across the v1/v2 info-hashes actually in use.
+            int ep_status = RT_TRACKER_NOT_CONTACTED;
+            std::string ep_message;
             for (auto const &ih : ep.info_hashes) {
-                if (ih.updating) updating = true;
-                if (ih.fails > 0) {
-                    failed = true;
-                    if (message.empty()) message = ih.last_error ? ih.last_error.message() : ih.message;
-                } else if (ih.start_sent) {
-                    working = true;
-                }
-                if (message.empty() && !ih.message.empty()) message = ih.message;
+                std::string const msg = ih.last_error ? ih.last_error.message() : ih.message;
+                bool const skipped = !ep.enabled || msg.find("unreachable") != std::string::npos;
+                if (ih.updating) ep_status = RT_TRACKER_UPDATING;
+                else if (skipped && ep_status == RT_TRACKER_NOT_CONTACTED) ep_status = RT_TRACKER_SKIPPED;
+                else if (ih.fails > 0 && !skipped && ep_status != RT_TRACKER_WORKING) ep_status = RT_TRACKER_ERROR;
+                else if (ih.fails == 0 && ih.start_sent) ep_status = RT_TRACKER_WORKING;
+                if (ep_message.empty() && !msg.empty()) ep_message = msg;
                 seeds = std::max(seeds, ih.scrape_complete);
                 peers = std::max(peers, ih.scrape_incomplete);
                 downloaded = std::max(downloaded, ih.scrape_downloaded);
             }
+            if (ep_status == RT_TRACKER_UPDATING) updating = true;
+            if (ep_status == RT_TRACKER_WORKING) working = true;
+            if (ep_status == RT_TRACKER_ERROR) {
+                failed = true;
+                if (message.empty()) message = ep_message;
+            }
+            endpoints += addr_string(ep.local_endpoint.address()) + "\t" + std::to_string(ep_status) + "\t" + ep_message + "\n";
         }
         rt_tracker_entry t{};
         t.url = ae.url.c_str();
         t.tier = ae.tier;
-        t.status = updating  ? RT_TRACKER_UPDATING
-                   : working ? RT_TRACKER_WORKING
-                   : failed  ? RT_TRACKER_ERROR
-                             : RT_TRACKER_NOT_CONTACTED;
-        t.message = message.c_str();
+        // Working on any socket counts as working; errors only matter when nothing works.
+        t.status = working    ? RT_TRACKER_WORKING
+                   : updating ? RT_TRACKER_UPDATING
+                   : failed   ? RT_TRACKER_ERROR
+                              : RT_TRACKER_NOT_CONTACTED;
+        std::string const shown = t.status == RT_TRACKER_ERROR ? message : std::string();
+        t.message = shown.c_str();
         t.seeds = seeds;
         t.peers = peers;
         t.downloaded = downloaded;
+        t.endpoints = endpoints.c_str();
         cb(ctx, &t);
     }
     return true;

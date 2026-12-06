@@ -84,8 +84,12 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public var lsdEnabled = true
     public var encryption: EncryptionMode = .enabled
 
+    /// Interface to listen and announce on: nil = automatic (follows the default route),
+    /// `allInterfaces` = every interface (libtorrent then announces once per local address).
+    public var networkInterface: String?
+    public static let allInterfaces = "*"
+
     // Diagnostics
-    public var diagnosticsInterface: String?          // nil = follow the default route
     public var edgeRouterRuleset = "WAN6_IN"
     public var edgeRouterRuleNumber: Int?
 
@@ -97,9 +101,9 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     // MARK: libtorrent mapping
 
     /// - Parameters:
-    ///   - stableIPv6: current stable global IPv6 addresses to listen on in `.stableOnly` mode.
+    ///   - listenInterfaces: from `listenInterfaces(snapshot:)` (depends on the Mac's current addresses).
     ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
-    public func libtorrentSettings(stableIPv6: [String], openFileLimit: Int) -> [String: String] {
+    public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int) -> [String: String] {
         var s: [String: String] = [:]
         func set(_ k: String, _ v: Int) { s[k] = String(v) }
         func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
@@ -108,7 +112,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         s.merge(identity.libtorrentSettings) { $1 }
 
         // Listening
-        s["listen_interfaces"] = listenInterfaces(stableIPv6: stableIPv6)
+        s["listen_interfaces"] = listenInterfaces
         set("enable_upnp", portMappingEnabled)
         set("enable_natpmp", portMappingEnabled)
         set("enable_incoming_utp", utpEnabled)
@@ -156,7 +160,9 @@ public struct EngineSettings: Codable, Equatable, Sendable {
 
         // Performance
         let cores = ProcessInfo.processInfo.activeProcessorCount
-        set("announce_to_all_trackers", true)
+        // qBittorrent's defaults: one tracker per tier (fail over to the next mirror on error), every tier.
+        // Announcing to every mirror in a tier would announce to the same private tracker several times.
+        set("announce_to_all_trackers", false)
         set("announce_to_all_tiers", true)
         set("seed_choking_algorithm", 1)        // fastest_upload
         switch performance {
@@ -196,15 +202,41 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    public func listenInterfaces(stableIPv6: [String]) -> String {
+    /// The interface Riptide listens on, or nil for all interfaces.
+    public func resolvedInterface(in snapshot: NetworkSnapshot) -> String? {
+        switch networkInterface {
+        case nil: return snapshot.primaryInterface
+        case Self.allInterfaces?: return nil
+        case let name?: return snapshot.candidateInterfaces.contains(name) ? name : snapshot.primaryInterface
+        }
+    }
+
+    /// libtorrent `listen_interfaces` for the current addresses. Addresses are literal so that
+    /// stable-only IPv6 and single-interface binding work; re-evaluate whenever addresses change.
+    public func listenInterfaces(snapshot: NetworkSnapshot) -> String {
         let port = peerPort
-        var parts = ["0.0.0.0:\(port)"]
+        func v6(_ a: String) -> String { "[\(a)]:\(port)" }
+        guard let iface = resolvedInterface(in: snapshot) else {
+            var parts = ["0.0.0.0:\(port)"]
+            switch ipv6Mode {
+            case .allAddresses: parts.append("[::]:\(port)")
+            case .stableOnly: parts += snapshot.allStableIPv6.map(v6)
+            case .disabled: break
+            }
+            return parts.joined(separator: ",")
+        }
+        var parts = snapshot.addresses.filter { $0.interface == iface && $0.isUsableIPv4 }.map { "\($0.address):\(port)" }
         switch ipv6Mode {
-        case .allAddresses: parts.append("[::]:\(port)")
-        case .stableOnly: parts += stableIPv6.map { "[\($0)]:\(port)" }
+        case .stableOnly:
+            if let stable = snapshot.stableIPv6(on: iface) { parts.append(v6(stable.address)) }
+        case .allAddresses:
+            parts += snapshot.addresses
+                .filter { $0.interface == iface && $0.family == .v6 && ($0.isStableIPv6 || $0.isTemporaryIPv6) }
+                .map { v6($0.address) }
         case .disabled: break
         }
-        return parts.joined(separator: ",")
+        // An interface without addresses (just went down): stay reachable until the next change.
+        return parts.isEmpty ? "0.0.0.0:\(port)" : parts.joined(separator: ",")
     }
 
     /// Per-torrent limits applied through the torrent handle (-1 = unlimited).
@@ -224,7 +256,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
              perTorrentUploadSlots
         case peerPort, portMappingEnabled, ipv6Mode, utpEnabled, dhtEnabled, lsdEnabled, encryption
-        case diagnosticsInterface, edgeRouterRuleset, edgeRouterRuleNumber
+        case networkInterface, edgeRouterRuleset, edgeRouterRuleNumber
         case performance, identity
     }
 
@@ -270,7 +302,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         dhtEnabled = v(.dhtEnabled, d.dhtEnabled)
         lsdEnabled = v(.lsdEnabled, d.lsdEnabled)
         encryption = v(.encryption, d.encryption)
-        diagnosticsInterface = v(.diagnosticsInterface, d.diagnosticsInterface)
+        networkInterface = v(.networkInterface, d.networkInterface)
         edgeRouterRuleset = v(.edgeRouterRuleset, d.edgeRouterRuleset)
         edgeRouterRuleNumber = v(.edgeRouterRuleNumber, d.edgeRouterRuleNumber)
         performance = v(.performance, d.performance)

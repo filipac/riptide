@@ -24,7 +24,7 @@ struct IdentityTests {
     @Test func identityReachesLibtorrentSettings() {
         var s = EngineSettings()
         s.identity = .qBittorrent(4, 6, 7)
-        let lt = s.libtorrentSettings(stableIPv6: [], openFileLimit: 4096)
+        let lt = s.libtorrentSettings(listenInterfaces: "0.0.0.0:15927", openFileLimit: 4096)
         #expect(lt["user_agent"] == "qBittorrent/4.6.7")
         #expect(lt["peer_fingerprint"] == "-qB4670-")
         #expect(lt["handshake_client_version"] == "")
@@ -32,42 +32,72 @@ struct IdentityTests {
 }
 
 struct SettingsTests {
-    @Test func defaultsAreUnlimitedAndOnPort15927() {
+    let snapshot = NetworkSnapshot(addresses: [
+        InterfaceAddress(interface: "en8", family: .v4, address: "192.168.1.133", prefixLength: 24),
+        InterfaceAddress(interface: "en8", family: .v6, address: "2001:db8::1", prefixLength: 64, flags: [.autoconf, .secured]),
+        InterfaceAddress(interface: "en8", family: .v6, address: "2001:db8::2", prefixLength: 64, flags: [.autoconf, .temporary]),
+        InterfaceAddress(interface: "en0", family: .v4, address: "192.168.1.188", prefixLength: 24),
+        InterfaceAddress(interface: "en0", family: .v6, address: "2001:db8::3", prefixLength: 64, flags: [.autoconf, .secured]),
+        InterfaceAddress(interface: "lo0", family: .v4, address: "127.0.0.1", prefixLength: 8, isLoopback: true),
+    ], primaryInterface: "en8")
+
+    @Test func defaultsAreUnlimitedOnPort15927AndOneInterface() {
         let s = EngineSettings()
         #expect(s.peerPort == 15927)
+        #expect(s.networkInterface == nil)
         #expect(!s.globalMaxConnectionsEnabled && !s.perTorrentMaxConnectionsEnabled)
         #expect(!s.globalUploadSlotsEnabled && !s.perTorrentUploadSlotsEnabled)
-        let lt = s.libtorrentSettings(stableIPv6: ["2001:db8::1"], openFileLimit: 10240)
-        #expect(lt["listen_interfaces"] == "0.0.0.0:15927,[2001:db8::1]:15927")
+        // Automatic = default-route interface only, stable IPv6 only: no loopback, no Wi-Fi, no temporary.
+        #expect(s.listenInterfaces(snapshot: snapshot) == "192.168.1.133:15927,[2001:db8::1]:15927")
+        let lt = s.libtorrentSettings(listenInterfaces: s.listenInterfaces(snapshot: snapshot), openFileLimit: 10240)
         #expect(lt["connections_limit"] == "8192")
         #expect(lt["choking_algorithm"] == "2")
         #expect(lt["active_seeds"] == "-1")
+        #expect(lt["announce_to_all_trackers"] == "false", "one mirror per tier, like qBittorrent")
+        #expect(lt["announce_to_all_tiers"] == "true")
         #expect(s.perTorrentConnectionLimit == -1)
     }
 
-    @Test func ipv6ModesAndLimits() {
+    @Test func interfaceAndIPv6Modes() {
         var s = EngineSettings()
         s.ipv6Mode = .allAddresses
-        #expect(s.listenInterfaces(stableIPv6: []) == "0.0.0.0:15927,[::]:15927")
+        #expect(s.listenInterfaces(snapshot: snapshot) == "192.168.1.133:15927,[2001:db8::1]:15927,[2001:db8::2]:15927")
         s.ipv6Mode = .disabled
-        #expect(s.listenInterfaces(stableIPv6: ["2001:db8::1"]) == "0.0.0.0:15927")
+        #expect(s.listenInterfaces(snapshot: snapshot) == "192.168.1.133:15927")
+        s.ipv6Mode = .stableOnly
+        s.networkInterface = "en0"
+        #expect(s.listenInterfaces(snapshot: snapshot) == "192.168.1.188:15927,[2001:db8::3]:15927")
+        s.networkInterface = "en9"   // gone: fall back to the default route
+        #expect(s.listenInterfaces(snapshot: snapshot) == "192.168.1.133:15927,[2001:db8::1]:15927")
+        s.networkInterface = EngineSettings.allInterfaces
+        #expect(s.listenInterfaces(snapshot: snapshot) == "0.0.0.0:15927,[2001:db8::1]:15927,[2001:db8::3]:15927")
+        s.ipv6Mode = .allAddresses
+        #expect(s.listenInterfaces(snapshot: snapshot) == "0.0.0.0:15927,[::]:15927")
+        // Offline (no default route): every interface.
+        #expect(EngineSettings().listenInterfaces(snapshot: NetworkSnapshot(addresses: [], primaryInterface: nil)) == "0.0.0.0:15927")
+    }
+
+    @Test func limits() {
+        var s = EngineSettings()
         s.globalMaxConnectionsEnabled = true
         s.globalMaxConnections = 300
         s.globalUploadSlotsEnabled = true
         s.globalUploadSlots = 12
         s.altSpeedEnabled = true
-        let lt = s.libtorrentSettings(stableIPv6: [], openFileLimit: 10240)
+        let lt = s.libtorrentSettings(listenInterfaces: "0.0.0.0:1", openFileLimit: 10240)
         #expect(lt["connections_limit"] == "300")
         #expect(lt["unchoke_slots_limit"] == "12")
         #expect(lt["choking_algorithm"] == "0")
         #expect(lt["download_rate_limit"] == String(500 * 1024))
     }
 
-    @Test func decodingToleratesMissingKeys() throws {
-        let s = try JSONDecoder().decode(EngineSettings.self, from: Data(#"{"peerPort": 5000}"#.utf8))
+    @Test func decodingToleratesMissingAndRetiredKeys() throws {
+        let json = #"{"peerPort": 5000, "diagnosticsInterface": "en0"}"#
+        let s = try JSONDecoder().decode(EngineSettings.self, from: Data(json.utf8))
         #expect(s.peerPort == 5000)
         #expect(s.identity == .default)
         #expect(s.ipv6Mode == .stableOnly)
+        #expect(s.networkInterface == nil)
     }
 
     @Test func everyGeneratedSettingIsKnownToLibtorrent() throws {
@@ -76,7 +106,7 @@ struct SettingsTests {
             s.performance = profile
             s.globalUploadSlotsEnabled = profile == .balanced
             // Throws if libtorrent rejects a name or value.
-            _ = try SettingsPack(s.libtorrentSettings(stableIPv6: ["2001:db8::1"], openFileLimit: 4096))
+            _ = try SettingsPack(s.libtorrentSettings(listenInterfaces: s.listenInterfaces(snapshot: snapshot), openFileLimit: 4096))
         }
     }
 }

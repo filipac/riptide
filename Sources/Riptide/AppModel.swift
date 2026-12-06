@@ -139,7 +139,9 @@ final class AppModel {
     private(set) var externalIPv4: String?
     private(set) var engineError: String?
     private(set) var eventLog: [String] = []
-    private(set) var appliedStableIPv6: [String] = []
+    /// The libtorrent listen_interfaces currently applied, and the addresses it was computed from.
+    private(set) var appliedListen = ""
+    private var lastSnapshot = NetworkSnapshot(addresses: [], primaryInterface: nil)
     let openFileLimit: Int
 
     // UI state
@@ -188,8 +190,7 @@ final class AppModel {
     // MARK: Engine lifecycle
 
     private func startEngine() {
-        let snapshot = NetworkInspector.snapshot()
-        appliedStableIPv6 = snapshot.allStableIPv6
+        lastSnapshot = NetworkInspector.snapshot()
         do {
             let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
                                        settings: libtorrentSettings())
@@ -218,14 +219,15 @@ final class AppModel {
     }
 
     func libtorrentSettings() -> [String: String] {
-        settings.libtorrentSettings(stableIPv6: appliedStableIPv6, openFileLimit: openFileLimit)
+        appliedListen = settings.listenInterfaces(snapshot: lastSnapshot)
+        return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit)
     }
 
     private func settingsDidChange(from old: EngineSettings) {
         guard old != settings else { return }
         try? settingsStore.save(settings)
         let listenChanged = old.peerPort != settings.peerPort || old.ipv6Mode != settings.ipv6Mode
-            || old.portMappingEnabled != settings.portMappingEnabled
+            || old.portMappingEnabled != settings.portMappingEnabled || old.networkInterface != settings.networkInterface
         if old.perTorrentConnectionLimit != settings.perTorrentConnectionLimit
             || old.perTorrentUploadSlotLimit != settings.perTorrentUploadSlotLimit {
             torrents.forEach { applyPeerLimits(to: $0.id) }
@@ -255,21 +257,21 @@ final class AppModel {
         if listenChanged {
             listenFailures = []
             mapping = MappingStatus(enabled: settings.portMappingEnabled)
-            log("Listening on \(settings.listenInterfaces(stableIPv6: appliedStableIPv6))")
+            log("Listen addresses: \(appliedListen)")
             connectivity.schedule(.portChange, after: 3)
         }
     }
 
-    /// Called on network changes: follow the stable IPv6 addresses (they change with the ISP prefix).
+    /// Called on network changes: follow the interface's addresses (DHCP, ISP prefix changes,
+    /// Wi-Fi rejoin, default route moving to another interface).
     func networkChanged(_ snapshot: NetworkSnapshot) {
-        let stable = snapshot.allStableIPv6
-        guard stable != appliedStableIPv6 else { return }
-        log("Stable IPv6 addresses changed: \(appliedStableIPv6) → \(stable)")
-        appliedStableIPv6 = stable
-        if settings.ipv6Mode == .stableOnly, let session {
-            try? session.apply(settings: libtorrentSettings())
-            listenFailures.removeAll()
-        }
+        lastSnapshot = snapshot
+        let listen = settings.listenInterfaces(snapshot: snapshot)
+        guard listen != appliedListen, let session else { return }
+        log("Listen addresses changed: \(appliedListen) → \(listen)")
+        try? session.apply(settings: libtorrentSettings())
+        listenFailures.removeAll()
+        mapping = MappingStatus(enabled: settings.portMappingEnabled)
     }
 
     /// Retry binding the peer port (e.g. after another app released it).

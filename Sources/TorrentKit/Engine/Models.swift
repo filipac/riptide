@@ -146,7 +146,13 @@ public struct TorrentFile: Identifiable, Sendable, Hashable {
 }
 
 public struct TrackerInfo: Identifiable, Sendable, Hashable {
-    public enum Status: Int32, Sendable { case notContacted = 0, working, updating, error }
+    public enum Status: Int32, Sendable { case notContacted = 0, working, updating, error, skipped }
+    /// The result of announcing from one local address (libtorrent announces once per listen socket).
+    public struct Endpoint: Sendable, Hashable {
+        public let localAddress: String
+        public let status: Status
+        public let message: String
+    }
     public var id: String { url }
     public let url: String
     public let tier: Int
@@ -155,6 +161,18 @@ public struct TrackerInfo: Identifiable, Sendable, Hashable {
     public let seeds: Int
     public let peers: Int
     public let downloaded: Int
+    public let endpoints: [Endpoint]
+
+    public var host: String { URL(string: url)?.host ?? url }
+
+    static func parseEndpoints(_ raw: String) -> [Endpoint] {
+        raw.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 2, let code = Int32(parts[1]) else { return nil }
+            return Endpoint(localAddress: String(parts[0]), status: Status(rawValue: code) ?? .notContacted,
+                            message: parts.count > 2 ? String(parts[2]) : "")
+        }
+    }
 }
 
 public struct PeerInfo: Identifiable, Sendable, Hashable {

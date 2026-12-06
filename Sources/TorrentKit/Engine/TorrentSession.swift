@@ -218,7 +218,7 @@ public final class TorrentSession: @unchecked Sendable {
                     TrackerInfo(url: cstr(e.url), tier: Int(e.tier),
                                 status: TrackerInfo.Status(rawValue: e.status) ?? .notContacted,
                                 message: cstr(e.message), seeds: Int(e.seeds), peers: Int(e.peers),
-                                downloaded: Int(e.downloaded)))
+                                downloaded: Int(e.downloaded), endpoints: TrackerInfo.parseEndpoints(cstr(e.endpoints))))
             }
         }
         return box.value

@@ -156,7 +156,11 @@ typedef struct {
     int seeds;
     int peers;
     int downloaded;
+    /* One line per local endpoint (listen socket) libtorrent announces from:
+       "<local address>\t<RT_TRACKER_* or RT_TRACKER_SKIPPED>\t<message>\n" */
+    const char *endpoints;
 } rt_tracker_entry;
+enum { RT_TRACKER_SKIPPED = 4 };
 typedef void (*rt_tracker_cb)(void *ctx, const rt_tracker_entry *t);
 bool rt_torrent_get_trackers(rt_session *s, const char *id, void *ctx, rt_tracker_cb cb);
 

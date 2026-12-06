@@ -116,8 +116,8 @@ final class ConnectivityMonitor {
 
     var selectedInterface: String? {
         guard let snapshot, let model else { return nil }
-        if let chosen = model.settings.diagnosticsInterface, snapshot.candidateInterfaces.contains(chosen) { return chosen }
-        return snapshot.primaryInterface ?? snapshot.candidateInterfaces.first
+        // Test the interface Riptide listens on; with "all interfaces", the default-route one.
+        return model.settings.resolvedInterface(in: snapshot) ?? snapshot.primaryInterface ?? snapshot.candidateInterfaces.first
     }
 
     private func run(_ reason: Reason) async {

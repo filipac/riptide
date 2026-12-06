@@ -219,20 +219,17 @@ private struct NetworkSettings: View {
                 Picker("IPv6", selection: $model.settings.ipv6Mode) {
                     ForEach(IPv6ListenMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                if model.settings.ipv6Mode == .stableOnly {
-                    Text("Listening on: \(model.appliedStableIPv6.isEmpty ? "no stable IPv6 address found" : model.appliedStableIPv6.joined(separator: ", ")). Follows prefix changes automatically.")
-                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            }
-            Section("Diagnostics") {
-                Picker("Test interface", selection: $model.settings.diagnosticsInterface) {
-                    Text("Automatic (\(model.connectivity.snapshot?.primaryInterface.map { model.connectivity.snapshot!.displayName($0) } ?? "default route"))")
-                        .tag(String?.none)
+                Picker("Network interface", selection: $model.settings.networkInterface) {
+                    Text("Automatic (\(primaryName))").tag(String?.none)
+                    Text("All interfaces").tag(String?.some(EngineSettings.allInterfaces))
                     ForEach(model.connectivity.snapshot?.candidateInterfaces ?? [], id: \.self) { iface in
                         Text(model.connectivity.snapshot?.displayName(iface) ?? iface).tag(String?.some(iface))
                     }
                 }
-                .onChange(of: model.settings.diagnosticsInterface) { model.connectivity.schedule(.manual, after: 0.3) }
+                Text("Bind to: \(model.appliedListen.replacingOccurrences(of: ",", with: ", ")). Follows address and prefix changes automatically. With all interfaces, libtorrent announces to trackers once per local address.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Section("Router") {
                 LabeledContent("EdgeRouter IPv6 ruleset") {
                     TextField("", text: $model.settings.edgeRouterRuleset).frame(width: 140)
                 }
@@ -256,6 +253,11 @@ private struct NetworkSettings: View {
         .formStyle(.grouped)
         .onAppear { portText = String(model.settings.peerPort) }
         .onChange(of: model.settings.peerPort) { portText = String(model.settings.peerPort) }
+    }
+
+    private var primaryName: String {
+        guard let snap = model.connectivity.snapshot, let p = snap.primaryInterface else { return "default route" }
+        return snap.displayName(p)
     }
 
     private var validPort: Bool { Int(portText).map { (1024...65535).contains($0) } ?? false }
