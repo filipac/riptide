@@ -44,6 +44,8 @@ struct TorrentTable: View {
                 .width(min: 50, ideal: 70)
             TableColumn("Ratio", sortUsing: SortKey.ratio.natural) { Text(Fmt.ratio($0.ratio)).monospacedDigit() }
                 .width(min: 40, ideal: 55)
+            TableColumn("Uploaded", sortUsing: SortKey.uploaded.natural) { Text(Fmt.bytes($0.uploaded)).monospacedDigit() }
+                .width(min: 60, ideal: 80)
             TableColumn("Seeds", sortUsing: SortKey.seeds.natural) { row in
                 Text("\(row.seeds)" + (row.swarmSeeds >= 0 ? " (\(row.swarmSeeds))" : ""))
                     .monospacedDigit()

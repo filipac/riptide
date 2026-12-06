@@ -108,7 +108,7 @@ struct TorrentRow: Identifiable, Hashable {
     let savePath: String
     let trackerError: String
     let isComplete: Bool
-    let uploaded: Int64           // rounded to 10 MB
+    let uploaded: Int64           // rounded to 1 MB
 
     var stateLabel: String { statusText }
 
@@ -129,7 +129,7 @@ struct TorrentRow: Identifiable, Hashable {
         error = t.error
         self.trackerError = trackerError ?? ""
         isComplete = t.hasMetadata && t.remaining == 0
-        uploaded = t.uploaded / 10_485_760 * 10_485_760
+        uploaded = t.uploaded / 1_048_576 * 1_048_576
         downloadRate = t.downloadRate / 1024 * 1024
         uploadRate = t.uploadRate / 1024 * 1024
         eta = t.eta ?? Int.max
