@@ -5,7 +5,9 @@
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/announce_entry.hpp>
+#include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
@@ -818,7 +820,8 @@ bool rt_read_torrent_info(const char *path, void *ctx, rt_info_cb cb, char *err,
         }
         std::string const id = id_of(atp.ti->info_hashes());
         std::string const name = atp.ti->name();
-        std::string const comment = atp.ti->comment();
+        // libtorrent 2.1 parses comment/creator into add_torrent_params, not torrent_info.
+        std::string const comment = !atp.comment.empty() ? atp.comment : atp.ti->comment();
         rt_torrent_info info{};
         info.id = id.c_str();
         info.name = name.c_str();
@@ -865,6 +868,131 @@ bool rt_create_torrent(const char *source_path, const char *output_path, const c
         if (!write_file_atomic(output_path, t.generate_buf())) {
             set_err(err, err_len, std::string("can't write ") + output_path);
             return false;
+        }
+        return true;
+    } catch (std::exception const &e) {
+        set_err(err, err_len, e.what());
+        return false;
+    }
+}
+
+/* ===== More torrent operations ===== */
+
+bool rt_torrent_magnet_uri(rt_session *s, const char *id, void *ctx, rt_string_cb cb) {
+    auto h = find(s, id);
+    if (!h.is_valid() || !cb) return false;
+    std::string const uri = lt::make_magnet_uri(h);
+    if (uri.empty()) return false;
+    cb(ctx, uri.c_str());
+    return true;
+}
+
+bool rt_torrent_save_torrent_file(rt_session *s, const char *id, const char *path, char *err, size_t err_len) {
+    auto h = find(s, id);
+    if (!h.is_valid() || !path) {
+        set_err(err, err_len, "unknown torrent");
+        return false;
+    }
+    try {
+        auto ti = h.torrent_file_with_hashes();
+        if (!ti) {
+            set_err(err, err_len, "the torrent's metadata hasn't been downloaded yet");
+            return false;
+        }
+        lt::add_torrent_params atp;
+        atp.ti = ti;
+        for (auto const &ae : h.trackers()) {
+            atp.trackers.push_back(ae.url);
+            atp.tracker_tiers.push_back(ae.tier);
+        }
+        if (!write_file_atomic(path, lt::write_torrent_file_buf(atp, lt::write_torrent_flags_t{}))) {
+            set_err(err, err_len, std::string("can't write ") + path);
+            return false;
+        }
+        return true;
+    } catch (std::exception const &e) {
+        set_err(err, err_len, e.what());
+        return false;
+    }
+}
+
+bool rt_torrent_replace_trackers(rt_session *s, const char *id, const char *const *urls, const int *tiers, int count) {
+    auto h = find(s, id);
+    if (!h.is_valid() || count < 0) return false;
+    std::vector<lt::announce_entry> list;
+    for (int i = 0; i < count; ++i) {
+        if (!urls[i] || !*urls[i]) continue;
+        lt::announce_entry ae(urls[i]);
+        ae.tier = static_cast<std::uint8_t>(tiers ? std::clamp(tiers[i], 0, 255) : 0);
+        list.push_back(std::move(ae));
+    }
+    h.replace_trackers(list);
+    if (!list.empty()) h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval);
+    return true;
+}
+
+int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const char *const *lasts, int count) {
+    if (!s) return 0;
+    lt::ip_filter filter;
+    int applied = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!firsts[i] || !lasts[i]) continue;
+        lt::error_code e1, e2;
+        auto a = lt::make_address(firsts[i], e1);
+        auto b = lt::make_address(lasts[i], e2);
+        if (e1 || e2 || a.is_v4() != b.is_v4()) continue;
+        if (b < a) std::swap(a, b);
+        try {
+            filter.add_rule(a, b, lt::ip_filter::blocked);
+            ++applied;
+        } catch (...) {
+        }
+    }
+    s->ses->set_ip_filter(std::move(filter));
+    return applied;
+}
+
+bool rt_create_torrent_ex(const rt_create_params *p, void *ctx, rt_progress_cb progress, char *out_id, char *err,
+                          size_t err_len) {
+    if (!p || !p->source_path || !p->output_path) {
+        set_err(err, err_len, "missing source or output path");
+        return false;
+    }
+    try {
+        fs::path const src = fs::absolute(p->source_path);
+        lt::create_flags_t flags{};
+        if (p->format == RT_CREATE_V1) flags |= lt::create_torrent::v1_only;
+        if (p->format == RT_CREATE_V2) flags |= lt::create_torrent::v2_only;
+        lt::create_torrent t(lt::list_files(src.string(), flags), p->piece_size, flags);
+        for (int i = 0; i < p->tracker_count; ++i)
+            if (p->trackers[i] && *p->trackers[i]) t.add_tracker(p->trackers[i], p->tracker_tiers ? p->tracker_tiers[i] : i);
+        for (int i = 0; i < p->web_seed_count; ++i)
+            if (p->web_seeds[i] && *p->web_seeds[i]) t.add_url_seed(p->web_seeds[i]);
+        if (p->comment && *p->comment) t.set_comment(p->comment);
+        t.set_creator(p->creator && *p->creator ? p->creator : "Riptide");
+        t.set_priv(p->is_private);
+        int const total = t.num_pieces();
+        lt::error_code ec;
+        lt::set_piece_hashes(t, src.parent_path().string(), [&](lt::piece_index_t const i) {
+            if (progress) progress(ctx, static_cast<int>(i) + 1, total);
+        }, ec);
+        if (ec) {
+            set_err(err, err_len, ec.message());
+            return false;
+        }
+        lt::entry e = t.generate();
+        // Private trackers use a "source" key so the same content gets a different info-hash per tracker.
+        if (p->source_tag && *p->source_tag) e["info"]["source"] = p->source_tag;
+        std::vector<char> buf;
+        lt::bencode(std::back_inserter(buf), e);
+        if (!write_file_atomic(p->output_path, buf)) {
+            set_err(err, err_len, std::string("can't write ") + p->output_path);
+            return false;
+        }
+        if (out_id) {
+            lt::torrent_info const ti(lt::span<char const>(buf.data(), static_cast<std::ptrdiff_t>(buf.size())),
+                                      lt::from_span);
+            std::snprintf(out_id, 41, "%s", id_of(ti.info_hashes()).c_str());
         }
         return true;
     } catch (std::exception const &e) {

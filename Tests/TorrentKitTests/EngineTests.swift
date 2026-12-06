@@ -231,3 +231,49 @@ struct EngineTests {
     }
     #expect(recovered)
 }
+
+/// Bridge calls the feature modules build on: magnet links, .torrent export, tracker replacement,
+/// IP filter and the extended creator.
+@Test func extraTorrentOperations() throws {
+    let root = try makeTempDir("extra")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let dir = root.appendingPathComponent("content", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(repeating: 1, count: 200_000).write(to: dir.appendingPathComponent("a.bin"))
+    try Data(repeating: 2, count: 100_000).write(to: dir.appendingPathComponent("b.bin"))
+
+    var opts = TorrentSession.CreateOptions(source: dir, output: root.appendingPathComponent("c.torrent"))
+    opts.trackers = [["http://tracker.example/announce"], ["http://backup.example/announce"]]
+    opts.comment = "hello"
+    opts.isPrivate = true
+    opts.sourceTag = "RIP"
+    opts.format = .v1
+    var progressCalls = 0
+    let id = try TorrentSession.createTorrent(opts) { _, _ in progressCalls += 1 }
+    #expect(progressCalls > 0)
+    let info = try TorrentSession.readTorrentInfo(opts.output)
+    #expect(info.id == id, "id \(info.id) vs \(id)"); #expect(info.isPrivate); #expect(info.comment == "hello", "comment \(info.comment)"); #expect(info.fileCount == 2)
+    // The source tag changes the info-hash.
+    opts.sourceTag = ""
+    opts.output = root.appendingPathComponent("untagged.torrent")
+    #expect(try TorrentSession.createTorrent(opts) != id)
+
+    let session = try TorrentSession(stateDirectory: root.appendingPathComponent("state"), settings: loopbackSettings())
+    defer { session.close() }
+    var req = TorrentSession.AddRequest(source: .torrentFile(root.appendingPathComponent("c.torrent")), savePath: root.path)
+    req.startMode = .paused
+    #expect(try session.add(req).id == id)
+
+    let magnet = try #require(session.magnetURI(id))
+    #expect(magnet.hasPrefix("magnet:?xt=urn:btih:\(id)"))
+
+    let exported = root.appendingPathComponent("exported.torrent")
+    try session.saveTorrentFile(id, to: exported)
+    #expect(try TorrentSession.readTorrentInfo(exported).id == id)
+
+    #expect(session.replaceTrackers(id, [("http://new.example/announce", 0), ("http://new2.example/announce", 1)]))
+    #expect(session.trackers(id).map(\.url) == ["http://new.example/announce", "http://new2.example/announce"])
+
+    #expect(session.setIPFilter([("10.0.0.0", "10.255.255.255"), ("2001:db8::", "2001:db8::ffff"), ("bad", "1.2.3.4")]) == 2)
+    #expect(session.setIPFilter([]) == 0)
+}

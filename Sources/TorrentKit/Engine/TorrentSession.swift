@@ -240,6 +240,48 @@ public final class TorrentSession: @unchecked Sendable {
         return box.value
     }
 
+    // MARK: More operations
+
+    /// Magnet link (also works before metadata is known).
+    public func magnetURI(_ id: String) -> String? {
+        let box = Box<String?>(nil)
+        withExtendedLifetime(box) {
+            _ = rt_torrent_magnet_uri(handle, id, Unmanaged.passUnretained(box).toOpaque()) { ctx, s in
+                guard let ctx else { return }
+                Unmanaged<Box<String?>>.fromOpaque(ctx).takeUnretainedValue().value = cstr(s)
+            }
+        }
+        return box.value
+    }
+
+    /// Writes the torrent (metadata + current trackers) as a .torrent file.
+    public func saveTorrentFile(_ id: String, to url: URL) throws {
+        var err = [CChar](repeating: 0, count: 1024)
+        if !rt_torrent_save_torrent_file(handle, id, url.path, &err, err.count) { throw EngineError.message(cstr(err)) }
+    }
+
+    /// Replaces the tracker list and re-announces.
+    @discardableResult
+    public func replaceTrackers(_ id: String, _ trackers: [(url: String, tier: Int)]) -> Bool {
+        let tiers = trackers.map { Int32($0.tier) }
+        return withCStringArray(trackers.map { Optional($0.url) }) { urls in
+            tiers.withUnsafeBufferPointer { t in
+                rt_torrent_replace_trackers(handle, id, urls, t.baseAddress, Int32(trackers.count))
+            }
+        }
+    }
+
+    /// Blocks the given address ranges session-wide (replacing the previous filter). Returns ranges applied.
+    @discardableResult
+    public func setIPFilter(_ ranges: [(first: String, last: String)]) -> Int {
+        guard !ranges.isEmpty else { return Int(rt_session_set_ip_filter(handle, nil, nil, 0)) }
+        return withCStringArray(ranges.map { Optional($0.first) }) { firsts in
+            withCStringArray(ranges.map { Optional($0.last) }) { lasts in
+                Int(rt_session_set_ip_filter(handle, firsts, lasts, Int32(ranges.count)))
+            }
+        }
+    }
+
     // MARK: .torrent files
 
     public static func readTorrentInfo(_ url: URL) throws -> TorrentFileInfo {
@@ -270,6 +312,74 @@ public final class TorrentSession: @unchecked Sendable {
         }
         guard ok else { throw EngineError.message(cstr(err)) }
         return box.value
+    }
+
+    public struct CreateOptions: Sendable {
+        public enum Format: Int32, Sendable { case hybrid = 0, v1 = 1, v2 = 2 }
+        public var source: URL
+        public var output: URL
+        /// Outer array = tiers.
+        public var trackers: [[String]] = []
+        public var webSeeds: [String] = []
+        public var comment = ""
+        public var creator = "Riptide"
+        /// Private trackers often require a "source" tag so the info-hash is unique to them.
+        public var sourceTag = ""
+        public var pieceSize = 0
+        public var isPrivate = false
+        public var format: Format = .hybrid
+        public init(source: URL, output: URL) {
+            self.source = source
+            self.output = output
+        }
+    }
+
+    /// Creates a .torrent, reporting (piecesDone, totalPieces) on the calling thread. Returns its id.
+    @discardableResult
+    public static func createTorrent(_ o: CreateOptions, progress: ((Int, Int) -> Void)? = nil) throws -> String {
+        let flat = o.trackers.enumerated().flatMap { tier, urls in urls.map { ($0, Int32(tier)) } }
+        let box = Box<((Int, Int) -> Void)?>(progress)
+        var err = [CChar](repeating: 0, count: 1024)
+        var idBuf = [CChar](repeating: 0, count: 64)
+        let ok: Bool = withExtendedLifetime(box) {
+            withCStringArray(flat.map { Optional($0.0) }) { trackers in
+                withCStringArray(o.webSeeds.map { Optional($0) }) { seeds in
+                    flat.map(\.1).withUnsafeBufferPointer { tiers in
+                        o.source.path.withCString { src in
+                            o.output.path.withCString { out in
+                                o.comment.withCString { comment in
+                                    o.creator.withCString { creator in
+                                        o.sourceTag.withCString { tag in
+                                            var p = rt_create_params()
+                                            p.source_path = src
+                                            p.output_path = out
+                                            p.trackers = trackers
+                                            p.tracker_tiers = tiers.baseAddress
+                                            p.tracker_count = Int32(flat.count)
+                                            p.web_seeds = seeds
+                                            p.web_seed_count = Int32(o.webSeeds.count)
+                                            p.comment = comment
+                                            p.creator = creator
+                                            p.source_tag = tag
+                                            p.piece_size = Int32(o.pieceSize)
+                                            p.is_private = o.isPrivate
+                                            p.format = o.format.rawValue
+                                            return rt_create_torrent_ex(&p, Unmanaged.passUnretained(box).toOpaque(), { ctx, done, total in
+                                                guard let ctx else { return }
+                                                Unmanaged<Box<((Int, Int) -> Void)?>>.fromOpaque(ctx).takeUnretainedValue()
+                                                    .value?(Int(done), Int(total))
+                                            }, &idBuf, &err, err.count)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !ok { throw EngineError.message(cstr(err)) }
+        return cstr(idBuf)
     }
 
     public static func createTorrent(from source: URL, to output: URL, tracker: String?, pieceSize: Int = 0,

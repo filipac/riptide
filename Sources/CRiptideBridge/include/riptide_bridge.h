@@ -243,6 +243,42 @@ bool rt_read_torrent_files(const char *path, void *ctx, rt_info_file_cb cb, char
 bool rt_create_torrent(const char *source_path, const char *output_path, const char *tracker_url,
                        int piece_size, bool is_private, char *err, size_t err_len);
 
+/* ===== More torrent operations ===== */
+
+typedef void (*rt_string_cb)(void *ctx, const char *s);
+/* Magnet link for a torrent (works before metadata is known too). */
+bool rt_torrent_magnet_uri(rt_session *s, const char *id, void *ctx, rt_string_cb cb);
+/* Writes the torrent's metadata (with its current trackers) as a .torrent file.
+   Fails while metadata isn't known yet. */
+bool rt_torrent_save_torrent_file(rt_session *s, const char *id, const char *path, char *err, size_t err_len);
+/* Replaces the tracker list (tiers may be NULL: all tier 0) and re-announces. */
+bool rt_torrent_replace_trackers(rt_session *s, const char *id, const char *const *urls, const int *tiers, int count);
+/* Session-wide IP filter: blocks every [first, last] range (IPv4 or IPv6 literals) and replaces the
+   previous filter. Invalid ranges are skipped; returns how many were applied. count 0 clears it. */
+int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const char *const *lasts, int count);
+
+enum { RT_CREATE_HYBRID = 0, RT_CREATE_V1 = 1, RT_CREATE_V2 = 2 };
+typedef struct {
+    const char *source_path;          /* file or folder */
+    const char *output_path;          /* .torrent to write */
+    const char *const *trackers;
+    const int *tracker_tiers;         /* may be NULL */
+    int tracker_count;
+    const char *const *web_seeds;
+    int web_seed_count;
+    const char *comment;              /* may be NULL */
+    const char *creator;              /* may be NULL */
+    const char *source_tag;           /* "source" in the info dict (private trackers); may be NULL */
+    int piece_size;                   /* 0 = automatic */
+    bool is_private;
+    int format;                       /* RT_CREATE_* */
+} rt_create_params;
+typedef void (*rt_progress_cb)(void *ctx, int done, int total);
+/* Hashes the content (progress per piece, on the calling thread) and writes the .torrent.
+   out_id receives the new torrent's id (41 bytes). */
+bool rt_create_torrent_ex(const rt_create_params *p, void *ctx, rt_progress_cb progress, char *out_id,
+                          char *err, size_t err_len);
+
 /* ===== Network interfaces (getifaddrs + IPv6 address flags) ===== */
 
 enum {
