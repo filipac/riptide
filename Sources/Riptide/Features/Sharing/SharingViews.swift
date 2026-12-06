@@ -60,9 +60,10 @@ private struct SendToPopover: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
                     ForEach(sharing.devices) { device in
-                        DeviceTile(name: device.name, sending: sharing.sending == device.name) {
+                        DeviceTile(name: device.name, sending: sharing.sending == device.name,
+                                   sent: sentAt != nil && sharing.lastSent?.device == device.name) {
+                            sentAt = nil
                             sharing.send(Array(ids), to: device)
-                            done()
                         }
                         .disabled(sharing.sending != nil)
                     }
@@ -73,12 +74,21 @@ private struct SendToPopover: View {
         }
         .padding(16)
         .frame(width: 320)
+        // Like AirDrop: a checkmark under the tile, then the popover closes by itself.
+        .onChange(of: sharing.lastSent?.at) { _, at in
+            guard let at else { return }
+            sentAt = at
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { done() }
+        }
     }
+
+    @State private var sentAt: Date?
 }
 
 private struct DeviceTile: View {
     let name: String
     let sending: Bool
+    let sent: Bool
     let action: () -> Void
     @State private var hovering = false
 
@@ -89,11 +99,19 @@ private struct DeviceTile: View {
                     Circle().fill(LinearGradient(colors: [.blue, .teal], startPoint: .topLeading, endPoint: .bottomTrailing))
                     if sending { ProgressView().controlSize(.small).tint(.white) }
                     else { Image(systemName: "laptopcomputer").font(.system(size: 26)).foregroundStyle(.white) }
+                    if sent {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 22))
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, .green)
+                            .offset(x: 24, y: 24)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
                 .frame(width: 64, height: 64)
                 .scaleEffect(hovering ? 1.06 : 1)
                 .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 6 : 3, y: 2)
-                Text(name).font(.callout).lineLimit(2).multilineTextAlignment(.center)
+                Text(sent ? "Sent" : (sending ? "Sending…" : name))
+                    .font(.callout).foregroundStyle(sent ? Color.green : Color.primary)
+                    .lineLimit(2).multilineTextAlignment(.center)
             }
             .frame(width: 96)
             .contentShape(Rectangle())

@@ -25,6 +25,8 @@ final class LocalSharing: AppFeature {
     private(set) var listenerStatus = "Off"
     /// Shown while sending ("Sending to …").
     private(set) var sending: String?
+    /// The last successful send, for the popover's "Sent" checkmark (no alert: success needs no OK button).
+    private(set) var lastSent: (device: String, at: Date)?
 
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var browser: NWBrowser?
@@ -212,10 +214,9 @@ final class LocalSharing: AppFeature {
             sending = nil
             switch result {
             case .success(let reply) where reply.error == nil:
-                model.log("Sent \(items.count) torrent(s) to \(device.name)")
-                model.errorMessage = "Sent \(items.count == 1 ? "“\(items[0].name)”" : "\(items.count) torrents") to \(device.name). "
-                    + "Add \(items.count == 1 ? "it" : "them") there; that Mac then connects to this one directly."
-                    + (skipped.isEmpty ? "" : " Skipped: \(skipped.joined(separator: "; ")).")
+                model.log("Sent \(items.count) torrent(s) to \(device.name)" + (skipped.isEmpty ? "" : "; skipped \(skipped.joined(separator: "; "))"))
+                lastSent = (device.name, Date())
+                if !skipped.isEmpty { model.errorMessage = "Sent to \(device.name), except: \(skipped.joined(separator: "; "))." }
             case .success(let reply):
                 model.errorMessage = "\(device.name) didn't accept the torrents: \(reply.error ?? "unknown error")"
             case .failure(let error):
