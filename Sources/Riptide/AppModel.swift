@@ -117,7 +117,11 @@ struct TorrentRow: Identifiable, Hashable {
 
     var stateLabel: String { statusText }
 
-    init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil) {
+    let noSeeding: Bool
+
+    init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil,
+         noSeeding: Bool = false) {
+        self.noSeeding = noSeeding
         id = t.id
         name = t.name
         size = t.totalWanted
@@ -126,6 +130,7 @@ struct TorrentRow: Identifiable, Hashable {
         statusText = switch t.activity {
         case .downloading where t.isForced: "Downloading (forced)"
         case .seeding where t.isForced: "Seeding (forced)"
+        case .paused where noSeeding && t.remaining == 0 && t.hasMetadata: "Finished · not seeding"
         case .paused where stoppedBySeedLimit: "Finished seeding"
         case .seeding where trackerError != nil, .downloading where trackerError != nil:
             "\(t.activity.label) · tracker error"
@@ -186,6 +191,8 @@ struct PendingAdd: Identifiable {
         var files: [FileChoice] = []
         /// libtorrent file count including pad files (length of a file-priority array).
         var totalFileEntries = 0
+        /// The .torrent has the private flag (private trackers expect seeding).
+        var isPrivate = false
     }
     let id = UUID()
     var entries: [Entry]
@@ -442,6 +449,7 @@ final class AppModel {
             f.tick(model: self)
         }
         enforceSeedLimits()
+        enforcePublicTorrents()
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
             session?.saveResumeData(onlyIfModified: true)
@@ -539,6 +547,25 @@ final class AppModel {
         if m.entries.compactMap(\.externalPort).sorted() != before { connectivity.schedule(.mappingChanged, after: 2) }
     }
 
+    /// "Public torrent" mode: a finished torrent marked not to seed is stopped right away (and again if
+    /// something restarts it), until the user turns the option off.
+    private func enforcePublicTorrents() {
+        for t in torrents where !t.isPaused && t.hasMetadata && t.remaining == 0 && t.activity != .checking {
+            guard library.torrents[t.id]?.noSeeding == true else { continue }
+            session?.pause(t.id)
+            log("Finished \(t.name): stopped, not seeding (public torrent)")
+        }
+    }
+
+    /// Marks torrents as public (stop when finished) or allows seeding again.
+    func setNoSeeding(_ ids: Set<String>, _ on: Bool) {
+        var lib = library
+        for id in ids { lib.torrents[id, default: TorrentMeta()].noSeeding = on }
+        library = lib
+        log(on ? "Marked \(ids.count) torrent(s) public: they stop when finished"
+               : "\(ids.count) torrent(s) may seed again")
+    }
+
     private func enforceSeedLimits() {
         let now = Date()
         for t in torrents where t.activity == .seeding {
@@ -589,7 +616,8 @@ final class AppModel {
         let rows = filtered.map { t in
             TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
                        stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
-                       trackerError: trackerErrors[t.id])
+                       trackerError: trackerErrors[t.id],
+                       noSeeding: library.torrents[t.id]?.noSeeding == true)
         }
         // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
         return rows.sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
@@ -721,7 +749,7 @@ final class AppModel {
                         f.size < 0 ? nil : PendingAdd.FileChoice(index: i, path: f.path, size: f.size)
                     }
                     entries.append(.init(source: .file(url), name: info.name, size: info.totalSize, error: nil,
-                                         files: files, totalFileEntries: raw.count))
+                                         files: files, totalFileEntries: raw.count, isPrivate: info.isPrivate))
                 } catch {
                     entries.append(.init(source: .file(url), name: url.lastPathComponent, size: nil, error: error.localizedDescription))
                 }
@@ -770,7 +798,7 @@ final class AppModel {
 
     /// From the Add sheet. `filePriorities[entry.id]`: libtorrent priorities per file index (0 = skip).
     func add(_ entries: [PendingAdd.Entry], group: UUID?, savePath: String, start: Bool,
-             filePriorities: [UUID: [Int]] = [:]) {
+             filePriorities: [UUID: [Int]] = [:], noSeeding: Bool = false) {
         var added: [String] = []
         for entry in entries where entry.error == nil {
             let source: TorrentSession.AddRequest.Source = switch entry.source {
@@ -779,7 +807,8 @@ final class AppModel {
             }
             do {
                 let r = try addTorrent(source, group: group, savePath: savePath, start: start,
-                                       filePriorities: filePriorities[entry.id] ?? [], select: false)
+                                       filePriorities: filePriorities[entry.id] ?? [], select: false,
+                                       noSeeding: noSeeding)
                 if r.duplicate { log("Already added: \(entry.name)") } else { added.append(r.id) }
             } catch {
                 errorMessage = "Couldn't add \(entry.name): \(error.localizedDescription)"
@@ -793,7 +822,8 @@ final class AppModel {
     /// - filePriorities: libtorrent priority per file index (0 = don't download); empty = everything.
     @discardableResult
     func addTorrent(_ source: TorrentSession.AddRequest.Source, group: UUID?, savePath: String? = nil,
-                    start: Bool? = nil, filePriorities: [Int] = [], select: Bool = false) throws -> TorrentSession.AddResult {
+                    start: Bool? = nil, filePriorities: [Int] = [], select: Bool = false,
+                    noSeeding: Bool = false) throws -> TorrentSession.AddResult {
         guard let session else { throw EngineError.message("The torrent engine isn't running.") }
         // No group given: group rules (Features/Automation) may pick one, and with it the group's folder.
         let group = group ?? features.automation.suggestedGroup(for: source, model: self)
@@ -803,7 +833,10 @@ final class AppModel {
         let r = try session.add(req)
         guard !r.duplicate else { return r }
         applyPeerLimits(to: r.id)
-        library.assign([r.id], to: group)
+        var lib = library
+        lib.assign([r.id], to: group)
+        if noSeeding { lib.torrents[r.id, default: TorrentMeta()].noSeeding = true }
+        library = lib
         if select { selection = [r.id] }
         return r
     }

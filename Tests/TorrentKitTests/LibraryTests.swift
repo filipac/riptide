@@ -348,3 +348,16 @@ struct RecentDownloadsTests {
         #expect(!unfinished.completed(since: since))
     }
 }
+
+struct PublicTorrentTests {
+    @Test func noSeedingDefaultsOffAndRoundTrips() throws {
+        let old = try JSONDecoder().decode(TorrentMeta.self, from: Data(#"{"stoppedBySeedLimit": true}"#.utf8))
+        #expect(!old.noSeeding, "library files from before the option keep seeding")
+        var meta = TorrentMeta()
+        meta.noSeeding = true
+        let back = try JSONDecoder().decode(TorrentMeta.self, from: JSONEncoder().encode(meta))
+        #expect(back.noSeeding)
+        let settings = try JSONDecoder().decode(EngineSettings.self, from: Data("{}".utf8))
+        #expect(!settings.publicByDefault)
+    }
+}

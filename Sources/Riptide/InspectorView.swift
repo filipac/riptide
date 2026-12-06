@@ -81,6 +81,8 @@ private struct GeneralTab: View {
                               format: .number.precision(.fractionLength(2)))
                 }
                 Toggle("Download in order", isOn: Binding(get: { t.isSequential }, set: { model.setSequential([t.id], $0) }))
+                Toggle("Public torrent: stop when finished, don't seed", isOn: Binding(
+                    get: { meta.noSeeding }, set: { model.setNoSeeding([t.id], $0) }))
             }
         }
         .formStyle(.grouped)

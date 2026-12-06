@@ -41,6 +41,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public var startWhenAdded = true
     /// Sidebar "Recently Downloaded": torrents finished within this many hours.
     public var recentDownloadsHours = 24
+    /// Pre-check "Public torrent (don't seed)" in the Add sheet for torrents without the private flag.
+    public var publicByDefault = false
 
     // Queue (Transmission-style)
     public var downloadQueueEnabled = true
@@ -261,7 +263,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     // MARK: Codable with defaults
 
     private enum CodingKeys: String, CodingKey {
-        case defaultSavePath, startWhenAdded, recentDownloadsHours
+        case defaultSavePath, startWhenAdded, recentDownloadsHours, publicByDefault
         case downloadQueueEnabled, downloadQueueSize, seedQueueEnabled, seedQueueSize, ignoreStalledTorrents,
              stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
         case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
@@ -284,6 +286,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         defaultSavePath = v(.defaultSavePath, d.defaultSavePath)
         startWhenAdded = v(.startWhenAdded, d.startWhenAdded)
         recentDownloadsHours = v(.recentDownloadsHours, d.recentDownloadsHours)
+        publicByDefault = v(.publicByDefault, d.publicByDefault)
         downloadQueueEnabled = v(.downloadQueueEnabled, d.downloadQueueEnabled)
         downloadQueueSize = v(.downloadQueueSize, d.downloadQueueSize)
         seedQueueEnabled = v(.seedQueueEnabled, d.seedQueueEnabled)

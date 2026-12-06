@@ -243,6 +243,8 @@ struct TorrentContextMenu: View {
             Button(ids.count == 1 ? "Copy Magnet Link" : "Copy Magnet Links") { model.features.creator.copyMagnets(ids, model: model) }
             Button("Export .torrent…") { model.features.creator.export(ids, model: model) }
             Button("Edit Trackers…") { model.features.trackers.edit(ids, model: model) }
+            let allPublic = ids.allSatisfy { model.library.torrents[$0]?.noSeeding == true }
+            Button(allPublic ? "Allow Seeding" : "Public: Don't Seed When Finished") { model.setNoSeeding(ids, !allPublic) }
             Divider()
             Button("Remove") { confirmRemove = (ids, false) }
             Button("Remove and Delete Data", role: .destructive) { confirmRemove = (ids, true) }

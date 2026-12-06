@@ -140,6 +140,13 @@ private struct TransferSettings: View {
             } footer: {
                 Text("Queued torrents start when a slot frees up. Stalled torrents (no traffic) don't take a slot. Force Start bypasses the queue. With the seed queue off, every finished torrent seeds.")
             }
+            Section {
+                Toggle("Mark torrents without the private flag as public when adding", isOn: $model.settings.publicByDefault)
+            } header: {
+                Text("Public torrents")
+            } footer: {
+                Text("A public torrent stops as soon as its download completes and never seeds. The Add sheet pre-checks it for non-private torrents when this is on; magnet links count as non-private. Change it per torrent in the inspector or the context menu.")
+            }
             Section("Seeding limits") {
                 HStack {
                     Toggle("Stop seeding at ratio", isOn: $model.settings.ratioLimitEnabled)

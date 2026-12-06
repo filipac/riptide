@@ -17,6 +17,8 @@ struct AddTorrentSheet: View {
     @State private var priorities: [UUID: [Int: Int]] = [:]
     @State private var shownEntry: UUID?
     @State private var magnetsPaused = false
+    /// "Public torrent": stop when finished, don't seed.
+    @State private var publicTorrent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -59,6 +61,13 @@ struct AddTorrentSheet: View {
                     }
                 }
                 Toggle("Start when added", isOn: $startNow)
+                Toggle("Public torrent: stop when finished, don't seed", isOn: $publicTorrent)
+                    .help("The torrent is stopped as soon as the download completes and never seeds (until you turn this off in the inspector).")
+                if publicTorrent, case let n = entries.filter(\.isPrivate).count, n > 0 {
+                    Label("\(n == 1 ? "This torrent is" : "\(n) torrents are") private: private trackers usually require seeding and may penalize hit-and-runs.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 if magnetText.contains("magnet:") {
                     Toggle("Add magnet links paused so I can choose files first", isOn: $magnetsPaused)
                         .help("A magnet link's file list arrives with its metadata; pick files in the inspector's Files tab, then start it.")
@@ -80,9 +89,11 @@ struct AddTorrentSheet: View {
                         for (i, p) in priorities[e.id] ?? [:] where i < arr.count { arr[i] = p }
                         if arr.contains(where: { $0 != 4 }) { prios[e.id] = arr }
                     }
-                    model.add(entries, group: group, savePath: savePath, start: startNow, filePriorities: prios)
+                    model.add(entries, group: group, savePath: savePath, start: startNow, filePriorities: prios,
+                              noSeeding: publicTorrent)
                     if !magnets.isEmpty {
-                        model.add(magnets, group: group, savePath: savePath, start: startNow && !magnetsPaused)
+                        model.add(magnets, group: group, savePath: savePath, start: startNow && !magnetsPaused,
+                                  noSeeding: publicTorrent)
                         if magnetsPaused {
                             model.inspectorTab = .files
                             model.showInspector = true
@@ -111,6 +122,8 @@ struct AddTorrentSheet: View {
                 group = model.features.automation.suggestedGroup(for: source, model: model)
             }
             startNow = model.settings.startWhenAdded
+            // Default from Settings ▸ Transfers, but never for torrents marked private.
+            publicTorrent = model.settings.publicByDefault && !pending.entries.contains(where: \.isPrivate)
             savePath = model.savePath(for: group)
         }
         .onChange(of: group) { if !customPath { savePath = model.savePath(for: group) } }
