@@ -6,6 +6,7 @@
 #   scripts/build-app.sh               # build + install to /Applications
 #   scripts/build-app.sh --no-install  # build only (build/Riptide.app)
 set -euo pipefail
+shopt -s nullglob   # Frameworks/*.dylib is empty when libtorrent is linked statically (vendor/)
 INSTALL=1
 [ "${1:-}" = "--no-install" ] && INSTALL=0
 
