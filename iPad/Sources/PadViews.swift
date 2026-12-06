@@ -491,6 +491,7 @@ private struct PadSettings: View {
                         set: { id in if let p = ClientIdentity.preset(id: id) { model.settings.identity = p.identity } })) {
                         ForEach(ClientIdentity.presets) { Text($0.title).tag($0.id) }
                     }
+                    Toggle("Show as Riptide to devices on your network", isOn: $model.settings.riptideOnLAN)
                 }
                 Section {
                     Toggle("Receive torrents from your Mac", isOn: $sharing.receiveEnabled)

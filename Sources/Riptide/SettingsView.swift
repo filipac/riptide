@@ -342,13 +342,20 @@ private struct IdentitySettings: View {
                     get: { identity.peerFingerprint },
                     set: { model.settings.identity.peerFingerprint = $0; model.settings.identity.presetID = ClientIdentity.customID }))
                 ForEach(identity.validationErrors, id: \.self) { Text($0).foregroundStyle(.red).font(.caption) }
+                Toggle("Show as Riptide to devices on your network", isOn: $model.settings.riptideOnLAN)
             } header: {
                 Text("Client identity")
+            } footer: {
+                Text("Peers on your local network (your other Macs and iPad) see Riptide and its version as the client name. Trackers and internet peers still see the identity above; the peer ID keeps its prefix either way.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("What trackers and peers see") {
                 LabeledContent("HTTP User-Agent") { Text(identity.userAgent).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
                 LabeledContent("Peer ID") { Text(identity.samplePeerID).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
                 LabeledContent("Handshake client") { Text(identity.userAgent).font(.system(.body, design: .monospaced)) }
+                if let lan = model.settings.lanClientName(appVersion: AppModel.appVersion) {
+                    LabeledContent("Handshake client (local network)") { Text(lan).font(.system(.body, design: .monospaced)) }
+                }
                 LabeledContent("Engine") { Text("libtorrent \(TorrentSession.libtorrentVersion)") }
                 Text("qBittorrent is itself built on libtorrent, so with a qBittorrent preset the announce parameters and protocol behaviour match too — not just the strings. Check your tracker's rules: some private trackers ban client spoofing.")
                     .font(.caption).foregroundStyle(.secondary)

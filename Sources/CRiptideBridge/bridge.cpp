@@ -7,9 +7,11 @@
 #include <libtorrent/announce_entry.hpp>
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
+#include <libtorrent/extensions.hpp>
 #include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/peer_connection_handle.hpp>
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
@@ -49,6 +51,15 @@ struct rt_settings {
     lt::settings_pack pack;
 };
 
+/// The client name peers on the local network see in the extension handshake ("v"), instead of the identity
+/// trackers and internet peers get. Shared with the plugin below (network thread), hence the mutex.
+struct lan_identity {
+    std::mutex mu;
+    std::string name;         // empty = same name for everyone
+    lt::ip_filter classes;    // the session's peer class filter
+    std::uint32_t local_mask = 1u << static_cast<std::uint32_t>(lt::session::local_peer_class_id);
+};
+
 struct rt_session {
     std::unique_ptr<lt::session> ses;
     fs::path state_dir;
@@ -58,6 +69,7 @@ struct rt_session {
     /// .torrent fields libtorrent 2.x keeps outside torrent_info (only resume data has them): for exports.
     struct extras_t { std::string comment, created_by; std::int64_t creation_date = 0; };
     std::unordered_map<std::string, extras_t> extras;
+    std::shared_ptr<lan_identity> lan = std::make_shared<lan_identity>();
     int dht_nodes_idx = -1;
     int sent_payload_idx = -1, recv_payload_idx = -1, sent_idx = -1, recv_idx = -1, peers_idx = -1;
 };
@@ -186,6 +198,70 @@ std::string addr_string(lt::address const &a) {
     return a.to_string();
 }
 
+/// libtorrent's default peer class filter (session_impl::init_peer_class_filter): everything in the global class,
+/// private / link-local / loopback in the local class (no global rate limits, extra connections), plus extra
+/// ranges (e.g. the ISP's global IPv6 /64 the LAN shares).
+lt::ip_filter peer_class_filter(const char *const *firsts, const char *const *lasts, int count, int *applied) {
+    std::uint32_t const global = 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id);
+    std::uint32_t const local = 1u << static_cast<std::uint32_t>(lt::session::local_peer_class_id);
+    static char const *const defaults[][2] = {
+        {"10.0.0.0", "10.255.255.255"}, {"172.16.0.0", "172.31.255.255"}, {"192.168.0.0", "192.168.255.255"},
+        {"169.254.0.0", "169.254.255.255"}, {"127.0.0.0", "127.255.255.255"},
+        {"fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}, {"fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
+        {"::1", "::1"},
+    };
+    lt::ip_filter filter;
+    filter.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"), global);
+    filter.add_rule(lt::make_address("::"), lt::make_address("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), global);
+    for (auto const &r : defaults) filter.add_rule(lt::make_address(r[0]), lt::make_address(r[1]), local);
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!firsts[i] || !lasts[i]) continue;
+        lt::error_code e1, e2;
+        auto a = lt::make_address(firsts[i], e1);
+        auto b = lt::make_address(lasts[i], e2);
+        if (e1 || e2 || a.is_v4() != b.is_v4()) continue;
+        if (b < a) std::swap(a, b);
+        try {
+            filter.add_rule(a, b, local);
+            ++n;
+        } catch (...) {
+        }
+    }
+    if (applied) *applied = n;
+    return filter;
+}
+
+/// Sends `lan_identity::name` as the extension handshake's client name to peers in the local peer class.
+/// libtorrent fills "v" from user_agent / handshake_client_version first, then lets plugins edit the handshake.
+/// The peer ID (-qB…) is per torrent and stays as it is.
+struct lan_name_peer final : lt::peer_plugin {
+    std::shared_ptr<lan_identity> id;
+    lt::address remote;
+    lan_name_peer(std::shared_ptr<lan_identity> i, lt::address r) : id(std::move(i)), remote(std::move(r)) {}
+    void add_handshake(lt::entry &h) override {
+        std::lock_guard<std::mutex> lock(id->mu);
+        if (!id->name.empty() && (id->classes.access(remote) & id->local_mask)) h["v"] = id->name;
+    }
+};
+
+struct lan_name_torrent final : lt::torrent_plugin {
+    std::shared_ptr<lan_identity> id;
+    explicit lan_name_torrent(std::shared_ptr<lan_identity> i) : id(std::move(i)) {}
+    std::shared_ptr<lt::peer_plugin> new_connection(lt::peer_connection_handle const &pc) override {
+        if (pc.type() != lt::connection_type::bittorrent) return nullptr;
+        return std::make_shared<lan_name_peer>(id, pc.remote().address());
+    }
+};
+
+struct lan_name_plugin final : lt::plugin {
+    std::shared_ptr<lan_identity> id;
+    explicit lan_name_plugin(std::shared_ptr<lan_identity> i) : id(std::move(i)) {}
+    std::shared_ptr<lt::torrent_plugin> new_torrent(lt::torrent_handle const &, lt::client_data_t) override {
+        return std::make_shared<lan_name_torrent>(id);
+    }
+};
+
 } // namespace
 
 extern "C" {
@@ -250,6 +326,8 @@ rt_session *rt_session_create(const char *state_dir, const rt_settings *settings
         params.disk_io_constructor = lt::posix_disk_io_constructor;
 #endif
 
+        s->lan->classes = peer_class_filter(nullptr, nullptr, 0, nullptr);
+        params.extensions.push_back(std::make_shared<lan_name_plugin>(s->lan));
         s->ses = std::make_unique<lt::session>(std::move(params));
         s->dht_nodes_idx = lt::find_metric_idx("dht.dht_nodes");
         s->sent_payload_idx = lt::find_metric_idx("net.sent_payload_bytes");
@@ -1035,37 +1113,18 @@ int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const cha
 
 int rt_session_set_local_networks(rt_session *s, const char *const *firsts, const char *const *lasts, int count) {
     if (!s) return 0;
-    // libtorrent's default peer class filter (session_impl::init_peer_class_filter): everything in the global
-    // class, private / link-local / loopback in the local class (no global rate limits, extra connections).
-    std::uint32_t const global = 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id);
-    std::uint32_t const local = 1u << static_cast<std::uint32_t>(lt::session::local_peer_class_id);
-    static char const *const defaults[][2] = {
-        {"10.0.0.0", "10.255.255.255"}, {"172.16.0.0", "172.31.255.255"}, {"192.168.0.0", "192.168.255.255"},
-        {"169.254.0.0", "169.254.255.255"}, {"127.0.0.0", "127.255.255.255"},
-        {"fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}, {"fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
-        {"::1", "::1"},
-    };
-    lt::ip_filter filter;
-    filter.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"), global);
-    filter.add_rule(lt::make_address("::"), lt::make_address("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), global);
-    for (auto const &r : defaults) filter.add_rule(lt::make_address(r[0]), lt::make_address(r[1]), local);
-    // Plus the subnets of our own interfaces (e.g. the ISP's global IPv6 /64 the LAN shares).
     int applied = 0;
-    for (int i = 0; i < count; ++i) {
-        if (!firsts[i] || !lasts[i]) continue;
-        lt::error_code e1, e2;
-        auto a = lt::make_address(firsts[i], e1);
-        auto b = lt::make_address(lasts[i], e2);
-        if (e1 || e2 || a.is_v4() != b.is_v4()) continue;
-        if (b < a) std::swap(a, b);
-        try {
-            filter.add_rule(a, b, local);
-            ++applied;
-        } catch (...) {
-        }
-    }
+    lt::ip_filter filter = peer_class_filter(firsts, lasts, count, &applied);
     s->ses->set_peer_class_filter(filter);
+    std::lock_guard<std::mutex> lock(s->lan->mu);
+    s->lan->classes = std::move(filter);
     return applied;
+}
+
+void rt_session_set_lan_client_name(rt_session *s, const char *name) {
+    if (!s) return;
+    std::lock_guard<std::mutex> lock(s->lan->mu);
+    s->lan->name = name ? name : "";
 }
 
 bool rt_create_torrent_ex(const rt_create_params *p, void *ctx, rt_progress_cb progress, char *out_id, char *err,

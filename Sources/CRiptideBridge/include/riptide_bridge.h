@@ -262,6 +262,9 @@ int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const cha
 /// Peers in these address ranges join libtorrent's local peer class (never reached by global rate limits),
 /// on top of libtorrent's defaults (private, link-local, loopback). Returns the ranges applied.
 int rt_session_set_local_networks(rt_session *s, const char *const *firsts, const char *const *lasts, int count);
+/* Client name sent to peers on the local network (the same ranges as above) in the extension handshake, instead
+   of user_agent. NULL or "" = everyone sees user_agent. Applies to connections made from now on. */
+void rt_session_set_lan_client_name(rt_session *s, const char *name);
 
 enum { RT_CREATE_HYBRID = 0, RT_CREATE_V1 = 1, RT_CREATE_V2 = 2 };
 typedef struct {

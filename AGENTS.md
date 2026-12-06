@@ -171,6 +171,12 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   MB/s as shown in Riptide. (Measuring with `nettop -L 1` needs real timestamps: each call takes ~2.5 s.)
   Send to only offers IPv4 addresses when there are any (one path per peer). libtorrent tries µTP first for
   every outgoing peer (`torrent_peer::supports_utp` defaults to true; no per-peer TCP switch).
+- **Riptide on the LAN** (`settings.riptideOnLAN`, default on; Settings ▸ Identity, iPad Settings): peers in the
+  local peer class see `Riptide/<CFBundleShortVersionString>` in the extension handshake ("v") instead of the
+  identity's user agent. A bridge plugin (`lan_name_plugin`, `rt_session_set_lan_client_name`) overwrites "v" in
+  `add_handshake` (libtorrent fills it from user_agent first, then calls plugins) using the same ranges as
+  `rt_session_set_local_networks`. Trackers and internet peers keep the identity; the peer ID (-qB…) is per torrent
+  and can't differ per peer. Engine test `localPeersSeeTheLANClientName`.
 - **Local network first** (`settings.lanUploadFirst`, default on, `lanInternetUploadKBps`): each tick the poller
   fetches peers of uploading torrents only; a local peer (`LocalNetwork.isLocal`) receiving data makes
   `libtorrentSettings(lanUploadActive:)` cap the global upload limit (held 30 s; strictest automatic cap wins).

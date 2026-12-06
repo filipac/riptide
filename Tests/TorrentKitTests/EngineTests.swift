@@ -581,3 +581,41 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
         return s.savePath == new.path && s.isSeeding && s.progress == 1
     }, "restored at the new path: \(String(describing: session.statuses().first))")
 }
+
+/// LAN peers see "Riptide/…" in the extension handshake while the identity (qBittorrent by default) stays for
+/// everyone else; loopback is in the local class like the LAN. Cleared, the identity's user agent is sent again.
+@Test func localPeersSeeTheLANClientName() throws {
+    let root = try makeTempDir("lan-name")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("data.bin")
+    try Data((0..<2_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: file)
+    let opts = TorrentSession.CreateOptions(source: file, output: root.appendingPathComponent("data.torrent"))
+    _ = try TorrentSession.createTorrent(opts) { _, _ in }
+
+    func clientSeen(lanName: String?) throws -> String {
+        let run = root.appendingPathComponent(UUID().uuidString)
+        let seeder = try TorrentSession(stateDirectory: run.appendingPathComponent("seeder"), settings: loopbackSettings())
+        let leecher = try TorrentSession(stateDirectory: run.appendingPathComponent("leecher"), settings: loopbackSettings())
+        defer { seeder.close(); leecher.close() }
+        seeder.setLANClientName(lanName)
+        var seed = TorrentSession.AddRequest(source: .torrentFile(opts.output), savePath: root.path)
+        seed.seedModeIfComplete = true
+        seed.startMode = .forced
+        let seeded = try seeder.add(seed)
+        seeder.setLimits(seeded.id, downloadBps: 0, uploadBps: 16 * 1024)  // keep the connection up a while
+        var leech = TorrentSession.AddRequest(source: .torrentFile(opts.output), savePath: run.appendingPathComponent("dl").path)
+        leech.startMode = .forced
+        let id = try leecher.add(leech).id
+        #expect(waitUntil(timeout: 10) { seeder.listenPort > 0 && leecher.listenPort > 0 })
+        leecher.connectPeer(id, ip: "127.0.0.1", port: seeder.listenPort)
+        var client = ""
+        _ = waitUntil(timeout: 10) {
+            _ = seeder.pollEvents(); _ = leecher.pollEvents()
+            client = leecher.peers(id).first { !$0.client.isEmpty }?.client ?? ""
+            return !client.isEmpty
+        }
+        return client
+    }
+    #expect(try clientSeen(lanName: "Riptide/9.9") == "Riptide/9.9")
+    #expect(try clientSeen(lanName: nil) == ClientIdentity.default.userAgent)
+}

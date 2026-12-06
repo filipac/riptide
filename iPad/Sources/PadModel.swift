@@ -76,7 +76,13 @@ final class PadModel: SwarmMapSource {
         }
     }
     var settings: EngineSettings {
-        didSet { if settings != oldValue { settingsChanged() } }
+        didSet {
+            guard settings != oldValue else { return }
+            if settings.riptideOnLAN != oldValue.riptideOnLAN {
+                session?.setLANClientName(settings.lanClientName(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
+            }
+            settingsChanged()
+        }
     }
     var keepAwake: Bool = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true {
         didSet { UserDefaults.standard.set(keepAwake, forKey: "keepAwake"); updateIdleTimer() }

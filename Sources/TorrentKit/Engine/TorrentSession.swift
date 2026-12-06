@@ -292,6 +292,10 @@ public final class TorrentSession: @unchecked Sendable {
         }
     }
 
+    /// The client name peers on the local network see (extension handshake), instead of the identity's user agent;
+    /// nil = the same for everyone. Trackers and internet peers are unaffected; the peer ID doesn't change.
+    public func setLANClientName(_ name: String?) { rt_session_set_lan_client_name(handle, name) }
+
     /// Address ranges to treat as the local network (see `LocalNetwork.subnetRanges`), besides libtorrent's
     /// private / link-local / loopback defaults.
     @discardableResult

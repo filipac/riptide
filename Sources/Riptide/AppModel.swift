@@ -316,6 +316,9 @@ final class AppModel {
 
     // MARK: Engine lifecycle
 
+    /// CFBundleShortVersionString (nil for a debug binary outside the bundle).
+    static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+
     private func startEngine() {
         lastSnapshot = NetworkInspector.snapshot()
         do {
@@ -323,6 +326,7 @@ final class AppModel {
                                        settings: libtorrentSettings())
             session = s
             updateLocalNetworks()
+            s.setLANClientName(settings.lanClientName(appVersion: Self.appVersion))
             allTime.beginSession()
             saveStats()
             let restored = s.restoreSavedTorrents()
@@ -368,6 +372,9 @@ final class AppModel {
     private func settingsDidChange(from old: EngineSettings) {
         guard old != settings else { return }
         try? settingsStore.save(settings)
+        if old.riptideOnLAN != settings.riptideOnLAN {
+            session?.setLANClientName(settings.lanClientName(appVersion: Self.appVersion))
+        }
         let listenChanged = old.peerPort != settings.peerPort || old.ipv6Mode != settings.ipv6Mode
             || old.portMappingEnabled != settings.portMappingEnabled || old.networkInterface != settings.networkInterface
         if old.perTorrentConnectionLimit != settings.perTorrentConnectionLimit

@@ -121,8 +121,17 @@ public struct EngineSettings: Codable, Equatable, Sendable {
 
     public var performance: PerformanceProfile = .maximum
     public var identity: ClientIdentity = .default
+    /// Peers on the local network (your own devices) see "Riptide/<version>" as the client name in the handshake;
+    /// trackers and internet peers keep `identity`. The peer ID is per torrent, so it keeps the identity's prefix.
+    public var riptideOnLAN = true
 
     public init() {}
+
+    /// The client name for local peers (`TorrentSession.setLANClientName`), nil when off.
+    public func lanClientName(appVersion: String?) -> String? {
+        guard riptideOnLAN else { return nil }
+        return appVersion.map { "Riptide/\($0)" } ?? ClientIdentity.riptide.userAgent
+    }
 
     // MARK: libtorrent mapping
 
@@ -297,7 +306,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              perTorrentUploadSlots
         case peerPort, portMappingEnabled, ipv6Mode, utpEnabled, dhtEnabled, lsdEnabled, encryption
         case networkInterface, edgeRouterRuleset, edgeRouterRuleNumber, routerHost, routerUser, routerPort, routerAutoFixIPv6
-        case performance, identity
+        case performance, identity, riptideOnLAN
     }
 
     public init(from decoder: Decoder) throws {
@@ -358,6 +367,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         routerAutoFixIPv6 = v(.routerAutoFixIPv6, d.routerAutoFixIPv6)
         performance = v(.performance, d.performance)
         identity = v(.identity, d.identity)
+        riptideOnLAN = v(.riptideOnLAN, d.riptideOnLAN)
     }
 }
 
