@@ -193,12 +193,24 @@ private struct TrackersTab: View {
 }
 
 private struct PeersTab: View {
+    @Environment(AppModel.self) private var model
     let peers: [PeerInfo]
+    @State private var selection = Set<PeerInfo.ID>()
+
     var body: some View {
-        Table(peers) {
+        let blocklist = model.features.blocklist
+        Table(peers, selection: $selection) {
             TableColumn("Address") { p in
-                Text((p.ip.contains(":") ? "[\(p.ip)]" : p.ip) + ":\(p.port)").lineLimit(1).truncationMode(.middle)
+                Text(address(p)).lineLimit(1).truncationMode(.middle)
             }
+            // Empty until the country database is enabled (Settings ▸ Blocklist); lookups are cached per IP.
+            TableColumn("Country") { p in
+                if let code = blocklist.country(for: p.ip) {
+                    Text("\(CountryDatabase.flag(code)) \(code)")
+                        .help("\(Locale.current.localizedString(forRegionCode: code) ?? code) — \(CountryDatabase.attribution)")
+                }
+            }
+            .width(52)
             TableColumn("Client") { Text($0.client).lineLimit(1) }
             TableColumn("Flags") { p in
                 Text([p.isIncoming ? "in" : "out", p.isUTP ? "µTP" : "TCP", p.isEncrypted ? "enc" : nil, p.isSeed ? "seed" : nil]
@@ -209,5 +221,21 @@ private struct PeersTab: View {
             TableColumn("↓") { Text(Fmt.speed($0.downloadRate)).monospacedDigit() }.width(65)
             TableColumn("↑") { Text(Fmt.speed($0.uploadRate)).monospacedDigit() }.width(65)
         }
+        .contextMenu(forSelectionType: PeerInfo.ID.self) { ids in
+            let chosen = peers.filter { ids.contains($0.id) }
+            if !chosen.isEmpty {
+                Button(chosen.count == 1 ? "Copy Address" : "Copy \(chosen.count) Addresses") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(chosen.map(address).joined(separator: "\n"), forType: .string)
+                }
+                Divider()
+                Button(chosen.count == 1 ? "Ban Peer" : "Ban \(chosen.count) Peers") {
+                    let name = model.selection.first.flatMap { model.status($0)?.name }
+                    blocklist.ban(chosen, torrentName: name)
+                }
+            }
+        }
     }
+
+    private func address(_ p: PeerInfo) -> String { (p.ip.contains(":") ? "[\(p.ip)]" : p.ip) + ":\(String(p.port))" }
 }
