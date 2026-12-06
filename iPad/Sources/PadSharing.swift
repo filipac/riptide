@@ -204,7 +204,8 @@ final class PadSharing {
         guard !entries.isEmpty else { return 0 }
         model.queueAdd(entries, note: peers.isEmpty
             ? "Sent from \(message.from)."
-            : "From \(message.from). Once added, it copies straight from that Mac over your network.", peers: Array(peers))
+            : "From \(message.from). Once added, it copies straight from that Mac over your network.", peers: Array(peers),
+            from: message.from)
         return entries.count
     }
 }

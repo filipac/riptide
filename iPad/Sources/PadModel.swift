@@ -12,6 +12,8 @@ struct PadPendingAdd: Identifiable {
         let source: Source
         let name: String
         let size: Int64?
+        /// Info-hash id when known (.torrent files): a torrent already in the list isn't added again.
+        var infoHash: String? = nil
         /// Files in the .torrent (index = libtorrent's file index; pad files left out).
         let files: [(index: Int, path: String, size: Int64)]
         let totalFileEntries: Int
@@ -100,8 +102,12 @@ final class PadModel: SwarmMapSource {
     @ObservationIgnored private var tickInFlight = false
     @ObservationIgnored private var applyTask: Task<Void, Never>?
     @ObservationIgnored private var openFileLimit = 256
-    /// Peers from Send to, per torrent: connected once it's added, retried while it has none.
-    @ObservationIgnored private var manualPeers: [String: [PeerAddress]] = [:]
+    /// Peers from Send to, per torrent: connected once it's added, retried while it has none. Saved in peers.json:
+    /// the app is often relaunched (reinstalls, iPadOS ending it), and without them a private torrent (no DHT /
+    /// PEX / LSD) never finds the Mac again.
+    @ObservationIgnored private var manualPeers: [String: [PeerAddress]] = [:] {
+        didSet { if manualPeers != oldValue { saveManualPeers() } }
+    }
     @ObservationIgnored private var lastPeerRetry = Date.distantPast
 
     var visible: [TorrentStatus] {
@@ -227,6 +233,7 @@ final class PadModel: SwarmMapSource {
             let picked = openFolders.map(\.path)
             s.setLANClientName(settings.lanClientName(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
             let restored = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
+            loadManualPeers()
             PadLog.write("engine started: \(restored.restored.count) torrents restored"
                 + restored.failed.map { ", couldn't restore \($0.file): \($0.error)" }.joined())
         } catch {
@@ -352,7 +359,8 @@ final class PadModel: SwarmMapSource {
         let info = try TorrentSession.readTorrentInfo(url)
         let raw = (try? TorrentSession.readTorrentFiles(url)) ?? []
         let files = raw.enumerated().compactMap { i, f in f.size < 0 ? nil : (index: i, path: f.path, size: f.size) }
-        return .init(source: .file(url), name: info.name, size: info.totalSize, files: files, totalFileEntries: raw.count)
+        return .init(source: .file(url), name: info.name, size: info.totalSize, infoHash: info.id, files: files,
+                     totalFileEntries: raw.count)
     }
 
     func magnetEntry(_ link: String) -> PadPendingAdd.Entry {
@@ -360,7 +368,25 @@ final class PadModel: SwarmMapSource {
         return .init(source: .magnet(link), name: name, size: nil, files: [], totalFileEntries: 0)
     }
 
-    func queueAdd(_ entries: [PadPendingAdd.Entry], note: String? = nil, peers: [PeerAddress] = []) {
+    func queueAdd(_ entries: [PadPendingAdd.Entry], note: String? = nil, peers: [PeerAddress] = [], from sender: String? = nil) {
+        var entries = entries
+        // Sent again for a torrent that's already here (e.g. it lost its peer): just connect, no Add sheet.
+        if !peers.isEmpty, let session {
+            let known = entries.filter { e in e.infoHash.map { id in torrents.contains { $0.id == id } } ?? false }
+            for e in known {
+                guard let id = e.infoHash else { continue }
+                manualPeers[id] = peers
+                if torrents.first(where: { $0.id == id })?.isPaused == false {
+                    for p in peers { session.connectPeer(id, ip: p.host, port: p.port) }
+                }
+            }
+            if !known.isEmpty {
+                showToast(known.count == 1 ? "Connecting to \(sender ?? "the sender") for \(known[0].name)"
+                                           : "Connecting to \(sender ?? "the sender") for \(known.count) torrents")
+                let ids = Set(known.map(\.id))
+                entries.removeAll { ids.contains($0.id) }
+            }
+        }
         guard !entries.isEmpty else { return }
         if var existing = pendingAdd {
             existing.entries += entries
@@ -402,6 +428,20 @@ final class PadModel: SwarmMapSource {
             try? await Task.sleep(for: .seconds(1.5))
             self?.continuation.beginIfNeeded("started downloads")
         }
+    }
+
+    private var peersURL: URL { stateDirectory.appendingPathComponent("peers.json") }
+
+    private func saveManualPeers() {
+        let plain = manualPeers.mapValues { $0.map { PeerAddress.format(ip: $0.host, port: $0.port) } }
+        if let data = try? JSONEncoder().encode(plain) { try? data.write(to: peersURL, options: .atomic) }
+    }
+
+    private func loadManualPeers() {
+        guard let data = try? Data(contentsOf: peersURL),
+              let plain = try? JSONDecoder().decode([String: [String]].self, from: data) else { return }
+        let port = settings.peerPort
+        manualPeers = plain.mapValues { $0.compactMap { PeerAddress($0, defaultPort: port) } }.filter { !$0.value.isEmpty }
     }
 
     private func retryManualPeers() {

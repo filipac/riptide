@@ -66,7 +66,9 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
 - **Resume data:** the app is usually killed, not quit (build-ipad.sh's relaunch, iPadOS ending a suspended app), so
   PadModel saves changed torrents' resume data every 30 s and on entering the background
   (`periodicResumeSaveKeepsProgressAfterAKill`). Without a usable save path libtorrent finds no files and shows 0 %;
-  with stale resume data but files in place it re-checks them and finds the pieces.
+  with stale resume data but files in place it re-checks them and finds the pieces. Send-to peers are saved in
+  peers.json (state dir) and retried every 20 s while a torrent has none; receiving a torrent the iPad already has
+  just reconnects (toast, no Add sheet). A relaunch during a LAN copy otherwise lost the Mac for good.
 - **Background:** `DownloadContinuation` (PadBackground.swift) requests an iPadOS 26 `BGContinuedProcessingTask`
   after adding/resuming downloads and when the scene goes `.inactive`. Info.plist permits the wildcard
   `app.riptide.RiptidePad.downloads.*`, but each request must `register` its full id (`…downloads.<UUID>`) right
