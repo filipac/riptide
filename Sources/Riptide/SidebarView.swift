@@ -86,6 +86,9 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+            // Opaque so sidebar rows scrolling underneath don't show through.
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
             .help("Transfer statistics (⌥⌘S)")
         }
     }
