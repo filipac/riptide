@@ -15,9 +15,14 @@ swift test                              # 29 tests: unit + real loopback swarm +
 scripts/build-app.sh                    # release build/Riptide.app → quits running Riptide, installs to /Applications, relaunches
 scripts/build-app.sh --no-install       # bundle only
 RIPTIDE_SIGN_IDENTITY="Riptide Self-Signed" scripts/build-app.sh   # sign with a (self-signed) certificate, not ad-hoc
+scripts/build-app.sh --remote battle-station-2.local   # also install on the owner's laptop over SSH (key auth works)
 RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-only dry run on the real Transmission data
 ```
 
+- **Other Macs:** `--remote <host>` (repeatable) checks SSH and the CPU arch, stops Riptide there with SIGTERM
+  (Riptide quits like ⌘Q on SIGTERM and saves resume data; AppleScript over SSH would need an Automation prompt),
+  rsyncs the bundle to /Applications (rsync doesn't quarantine, so Gatekeeper never asks; AirDrop does), and
+  relaunches it if it was running. The owner's laptop is `battle-station-2.local` (display name battle-station).
 - **vendor/ build (default):** static, universal, built for macOS 14 → the app has no non-system dylibs and runs on
   macOS 14+. `vendor/BUILD-INFO.txt` lists versions, checksums and defines. `Package.swift` puts `vendor/` first on the
   search paths (SwiftPM caches manifests, so no `if exists` check); after deleting `vendor/` run `swift package clean`.

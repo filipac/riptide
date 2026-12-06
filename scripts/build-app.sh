@@ -5,10 +5,19 @@
 #
 #   scripts/build-app.sh               # build + install to /Applications
 #   scripts/build-app.sh --no-install  # build only (build/Riptide.app)
+#   scripts/build-app.sh --remote battle-station.local   # also install on another Mac over SSH (repeatable)
 set -euo pipefail
 shopt -s nullglob   # Frameworks/*.dylib is empty when libtorrent is linked statically (vendor/)
 INSTALL=1
-[ "${1:-}" = "--no-install" ] && INSTALL=0
+REMOTES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-install) INSTALL=0 ;;
+    --remote) shift; [ -n "${1:-}" ] || { echo "--remote needs a host (user@host or an ~/.ssh/config name)" >&2; exit 2; }; REMOTES+=("$1") ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/Riptide.app"
@@ -147,3 +156,32 @@ if [ "$INSTALL" = 1 ]; then
   echo "Installed $DEST"
   if [ "$WAS_RUNNING" = 1 ]; then open "$DEST"; echo "Relaunched Riptide"; fi
 fi
+
+# --- Other Macs over SSH (Remote Login on, key-based login) ---
+# Copied with rsync, so the app isn't quarantined and Gatekeeper doesn't ask (AirDrop marks it as downloaded).
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for host in "${REMOTES[@]}"; do
+  echo "Installing on ${host}…"
+  if ! ssh -o BatchMode=yes -o ConnectTimeout=8 "${host}" true 2>/dev/null; then
+    echo "Can't log in to ${host} over SSH. On that Mac: System Settings ▸ General ▸ Sharing ▸ Remote Login;" >&2
+    echo "then from this Mac: ssh-copy-id ${host}" >&2
+    exit 1
+  fi
+  arch=$(ssh "${host}" uname -m)
+  if ! lipo -archs "$APP/Contents/MacOS/Riptide" | tr ' ' '\n' | grep -qx "$arch"; then
+    echo "${host} is $arch; this build is $(lipo -archs "$APP/Contents/MacOS/Riptide"). Skipping it." >&2
+    continue
+  fi
+  # Quit gracefully: Riptide treats SIGTERM like ⌘Q and saves its resume data. (AppleScript quit over SSH would
+  # need an Automation permission on that Mac and can hang on the prompt.) Builds from before 2026-12-07 exit at
+  # once instead; the worst case is a re-check of unfinished downloads.
+  was_running=$(ssh "${host}" 'pgrep -xq Riptide && echo 1 || echo 0')
+  if [ "$was_running" = 1 ]; then
+    ssh "${host}" 'pkill -TERM -x Riptide; for _ in $(seq 1 60); do pgrep -xq Riptide || exit 0; sleep 0.5; done; exit 1' \
+      || { echo "Riptide on ${host} didn't quit; not replacing it." >&2; exit 1; }
+  fi
+  rsync -a --delete "$APP/" "${host}:/Applications/Riptide.app/"
+  ssh "${host}" "xattr -dr com.apple.quarantine /Applications/Riptide.app 2>/dev/null; $LSREGISTER -f /Applications/Riptide.app >/dev/null 2>&1; true"
+  echo "Installed on ${host}:/Applications/Riptide.app"
+  if [ "$was_running" = 1 ]; then ssh "${host}" 'open /Applications/Riptide.app' && echo "Relaunched Riptide on ${host}"; fi
+done

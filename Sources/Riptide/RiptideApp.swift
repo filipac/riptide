@@ -54,8 +54,16 @@ struct RiptideApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var terminationSignal: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // SIGTERM (`pkill Riptide`, e.g. from `build-app.sh --remote`) quits like ⌘Q, so resume data gets saved.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        terminationSignal = source
         AppearanceMode.applySaved()
         // Torrent files and magnet links are delivered through application(_:open:).
         // Show the Dock icon only while a window is open (menu bar mode); re-evaluate as windows come and go.
