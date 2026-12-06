@@ -22,7 +22,7 @@ xcodegen --quiet --spec "$ROOT/iPad/project.yml"
 
 if [ "${1:-}" = "--simulator" ]; then
   xcodebuild -project "$ROOT/iPad/RiptidePad.xcodeproj" -scheme RiptidePad -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$DD" build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+    -derivedDataPath "$DD" ARCHS=arm64 build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
   exit 0
 fi
 

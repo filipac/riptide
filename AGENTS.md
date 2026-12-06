@@ -68,11 +68,23 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   (`periodicResumeSaveKeepsProgressAfterAKill`). Without a usable save path libtorrent finds no files and shows 0 %;
   with stale resume data but files in place it re-checks them and finds the pieces.
 - **Background:** `DownloadContinuation` (PadBackground.swift) requests an iPadOS 26 `BGContinuedProcessingTask`
-  (wildcard id `app.riptide.RiptidePad.downloads.*` in BGTaskSchedulerPermittedIdentifiers) after adding/resuming
-  downloads and when the scene goes `.inactive`; the system shows it as a Live Activity (Lock Screen / banner on
-  iPad) with our title, subtitle and byte progress, and a Stop button. It ends when nothing downloads; expiry saves
-  resume data. Setting: "Keep downloading in the background" (`backgroundDownloads`, on by default). Without it,
-  transfers run only while the app is open ("Keep the screen awake while downloading").
+  after adding/resuming downloads and when the scene goes `.inactive`. Info.plist permits the wildcard
+  `app.riptide.RiptidePad.downloads.*`, but each request must `register` its full id (`…downloads.<UUID>`) right
+  before `submit`: registering the wildcard itself returns false (that's why it first never appeared). Default
+  (queue) strategy; a request that hasn't started within 30 s is withdrawn. iPadOS shows the task as its own Lock
+  Screen card (title, subtitle with % / sizes / speed / time left, Stop button) that can't be hidden. It ends when
+  nothing downloads; expiry saves resume data. Setting "Keep downloading in the background" (`backgroundDownloads`).
+- **Live Activity** (`LiveDownloadActivity`, PadLiveActivity.swift; views in the `RiptideLiveActivity` WidgetKit
+  extension under iPad/Widget, attributes in iPad/Shared; `NSSupportsLiveActivities`): Riptide's own Lock Screen
+  card (progress, sizes, speeds, peers, countdown, "Downloaded" final state kept 15 min). Shown only while no
+  background task is running or requested (one card at a time; the owner saw both); started from the foreground,
+  updated every 5 s, `staleDate` 60 s → "Paused until Riptide is open" once iPadOS suspends the app. Leftovers from
+  a killed run are ended at launch. Setting "Show downloads on the Lock Screen" (`liveActivity`). Verified on the
+  iPad (both cards appeared before the one-card rule). The free team provisions the extension automatically.
+- **Log:** `PadLog` writes riptide.log in the app's Application Support/Riptide (background task, Live Activity,
+  restore); read it with `xcrun devicectl device copy from --domain-type appDataContainer --domain-identifier
+  app.riptide.RiptidePad --source "Library/Application Support/Riptide/riptide.log" --destination … --device <udid>`.
+  `scripts/build-ipad.sh --simulator` builds arm64 only (vendor-ios has no x86_64 simulator slice).
 
 ## Feature modules (Sources/Riptide/Features/*)
 

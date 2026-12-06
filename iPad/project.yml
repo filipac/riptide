@@ -55,8 +55,10 @@ targets:
       - path: ../Sources/Riptide/Formatting.swift   # shared with the Mac app
       - path: ../Sources/Riptide/Features/Swarm/SwarmMapView.swift
       - path: ../Sources/Riptide/Features/Swarm/SwarmMapSource.swift
+      - path: Shared
     dependencies:
       - target: TorrentKit
+      - target: RiptideLiveActivity
       - sdk: SystemConfiguration.framework
       - sdk: CoreFoundation.framework
       - sdk: libc++.tbd
@@ -89,6 +91,8 @@ targets:
         NSBonjourServices: [_riptide._tcp]
         # Continued processing tasks (finishing downloads in the background), one identifier per request.
         BGTaskSchedulerPermittedIdentifiers: [app.riptide.RiptidePad.downloads.*]
+        # Lock Screen Live Activity for downloads (drawn by the RiptideLiveActivity extension).
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: Magnet link
             CFBundleURLSchemes: [magnet]
@@ -104,3 +108,29 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [torrent]
               public.mime-type: [application/x-bittorrent]
+  # The Live Activity's views (WidgetKit extension, embedded in the app). Shares only the attributes and formatting.
+  RiptideLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared
+      - path: ../Sources/Riptide/Formatting.swift
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        PRODUCT_NAME: RiptideLiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: app.riptide.RiptidePad.LiveActivity
+        TARGETED_DEVICE_FAMILY: "2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: YES
+    info:
+      path: Support/LiveActivity-Info.plist
+      properties:
+        CFBundleDisplayName: Riptide
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

@@ -91,6 +91,7 @@ final class PadModel: SwarmMapSource {
     let stateDirectory: URL
     let sharing = PadSharing()
     @ObservationIgnored let continuation = DownloadContinuation()
+    @ObservationIgnored let liveActivity = LiveDownloadActivity()
     @ObservationIgnored private(set) var session: TorrentSession?
     @ObservationIgnored private var lastResumeSave = Date()
     @ObservationIgnored private let engineQueue = DispatchQueue(label: "app.riptide.pad.engine", qos: .userInitiated)
@@ -224,13 +225,17 @@ final class PadModel: SwarmMapSource {
             session = s
             let docs = EngineSettings.platformDownloads
             let picked = openFolders.map(\.path)
-            _ = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
+            s.setLANClientName(settings.lanClientName(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
+            let restored = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
+            PadLog.write("engine started: \(restored.restored.count) torrents restored"
+                + restored.failed.map { ", couldn't restore \($0.file): \($0.error)" }.joined())
         } catch {
             engineError = error.localizedDescription
             return
         }
         sharing.start(model: self)
-        continuation.register(model: self)
+        continuation.attach(model: self)
+        liveActivity.cleanUpLeftovers()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated { PadModel.shared.tick() }
         }
@@ -298,6 +303,7 @@ final class PadModel: SwarmMapSource {
                 model.retryManualPeers()
                 model.updateIdleTimer()
                 model.continuation.tick()
+                model.liveActivity.tick(model: model)
             }
         }
     }
@@ -394,7 +400,7 @@ final class PadModel: SwarmMapSource {
     private func continueInBackgroundSoon() {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
-            self?.continuation.beginIfNeeded()
+            self?.continuation.beginIfNeeded("started downloads")
         }
     }
 

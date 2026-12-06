@@ -452,6 +452,7 @@ private struct PadSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pickingFolder = false
     @AppStorage(DownloadContinuation.enabledKey) private var backgroundDownloads = true
+    @AppStorage(LiveDownloadActivity.enabledKey) private var liveActivity = true
 
     var body: some View {
         @Bindable var model = model
@@ -463,11 +464,13 @@ private struct PadSettings: View {
                     Button("Choose Folder…") { pickingFolder = true }
                     if model.customFolder != nil { Button("Use Riptide's Folder") { model.useAppFolder() } }
                     Toggle("Keep downloading in the background", isOn: $backgroundDownloads)
+                    Toggle("Show downloads on the Lock Screen", isOn: $liveActivity)
+                        .onChange(of: liveActivity) { _, on in model.liveActivity.setEnabled(on) }
                     Toggle("Keep the screen awake while downloading", isOn: $model.keepAwake)
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Any folder in Files works, including external drives; torrents already added stay where they are. When you start a download, iPadOS lets it continue after you leave Riptide and shows its progress; it may still stop it early. Seeding only runs while Riptide is open.")
+                    Text("Any folder in Files works, including external drives; torrents already added stay where they are. When you start a download, iPadOS lets it continue after you leave Riptide and shows its progress; it may still stop it early. Without that, the Lock Screen shows Riptide's own card with progress, speed and time left (and when downloads paused). Seeding only runs while Riptide is open.")
                 }
                 Section("Speed") {
                     Toggle("Limit download speed", isOn: $model.settings.downloadLimitEnabled)
