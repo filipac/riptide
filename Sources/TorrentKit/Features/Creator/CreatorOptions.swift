@@ -31,6 +31,23 @@ public enum TrackerTiers {
         return text.split(whereSeparator: \.isWhitespace).map(String.init).filter { seen.insert($0).inserted }
     }
 
+    /// Long-running open trackers for torrents made without a tracker of your own. Each is its own tier, so
+    /// clients announce to all of them rather than treating them as mirrors; the HTTP one covers networks that
+    /// block UDP. Public torrents also find peers through DHT and peer exchange.
+    public static let publicTrackers = [
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://open.tracker.cl:1337/announce",
+        "http://tracker.opentrackr.org:1337/announce",
+    ]
+
+    /// `publicTrackers` in the editor's format: one tier per tracker.
+    public static var publicTrackersText: String { publicTrackers.joined(separator: "\n\n") }
+
     public static func isAnnounceURL(_ s: String) -> Bool { hasHost(s, schemes: ["http", "https", "udp", "ws", "wss"]) }
     public static func isWebSeedURL(_ s: String) -> Bool { hasHost(s, schemes: ["http", "https"]) }
 

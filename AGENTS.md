@@ -56,7 +56,8 @@ webapi.json, rss.json, blocklist.json (+ Blocklist/ downloads, GeoIP), history.j
 Module notes: tracker mirrors are grouped when hosts share a tier; passkeys are masked everywhere (`TrackerURL.masked`,
 RSS `SecretMasker`). The Web API's localhost bypass also requires a loopback Host header (DNS-rebinding). Watch
 folders move handled files to the Trash. Play raises the file to priority 6 (libtorrent ignores 1–6 in sequential mode;
-7 is random order). Created torrents skip dot-files (`CreateOptions.skipHiddenFiles`, bridge `skip_hidden`).
+7 is random order). Created torrents skip dot-files (`CreateOptions.skipHiddenFiles`, bridge `skip_hidden`); Use Trackers From ▸ Public
+Trackers fills `TrackerTiers.publicTrackers` (one tier each, so clients announce to all) and clears Private.
 `riptide://` automation commands live in Features/Shortcuts (pause-all, resume-all, turtle, prioritize-downloads, add,
 speeds… with x-callback-url).
 

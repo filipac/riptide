@@ -120,17 +120,20 @@ private struct CreateTorrentForm: View {
                         .toggleStyle(.checkbox)
                         .font(.caption)
                         .help("Fill in these trackers next time. They're kept in the Keychain, since announce URLs contain your passkey.")
-                    if !form.trackerSets.isEmpty {
-                        Menu("Use Trackers From") {
+                    Menu("Use Trackers From") {
+                        // For a torrent without a tracker of your own; also turns Private off.
+                        Button("Public Trackers (\(TrackerTiers.publicTrackers.count) open trackers)") { form.usePublicTrackers() }
+                        if !form.trackerSets.isEmpty {
+                            Divider()
                             ForEach(form.trackerSets) { set in
                                 Button(set.label) { form.trackersText = set.text }
                             }
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.borderless)
-                        .fixedSize()
-                        .font(.caption)
                     }
+                    .menuStyle(.button)
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+                    .font(.caption)
                 }
             }
             if !form.invalidTrackers.isEmpty {
@@ -150,6 +153,9 @@ private struct CreateTorrentForm: View {
                 Text("No DHT, peer exchange or local discovery. Required by private trackers.")
             }
             if form.isPrivate && form.tiers.isEmpty { warning("A private torrent without trackers can't find peers.") }
+            if form.isPrivate && form.usesPublicTrackers {
+                warning("Public trackers with a private torrent: peers can only be found through these trackers (no DHT or peer exchange).")
+            }
         }
     }
 

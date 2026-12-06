@@ -252,6 +252,13 @@ struct CreatorTests {
         await #expect(throws: EngineError.self) { try await TorrentCreation(o).run() }
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("x.torrent").path))
     }
+
+    @Test func publicTrackersAreOneTierEachAndValid() {
+        let tiers = TrackerTiers.parse(TrackerTiers.publicTrackersText)
+        #expect(tiers.count == TrackerTiers.publicTrackers.count)
+        #expect(tiers.allSatisfy { $0.count == 1 })
+        #expect(TrackerTiers.publicTrackers.allSatisfy(TrackerTiers.isAnnounceURL))
+    }
 }
 
 /// Thread-safe counter for progress callbacks (they run on the hashing thread).

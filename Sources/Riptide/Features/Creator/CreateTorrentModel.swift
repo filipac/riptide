@@ -62,6 +62,14 @@ final class CreateTorrentModel {
     // MARK: Derived
 
     var tiers: [[String]] { TrackerTiers.parse(trackersText) }
+    var usesPublicTrackers: Bool { !Set(tiers.joined()).isDisjoint(with: TrackerTiers.publicTrackers) }
+
+    /// Fills in open public trackers and clears the private flag (private torrents can't use DHT or peer
+    /// exchange, which public torrents rely on as much as on trackers).
+    func usePublicTrackers() {
+        trackersText = TrackerTiers.publicTrackersText
+        isPrivate = false
+    }
     var invalidTrackers: [String] { tiers.joined().filter { !TrackerTiers.isAnnounceURL($0) } }
     var webSeeds: [String] { TrackerTiers.urls(in: webSeedsText) }
     var invalidWebSeeds: [String] { webSeeds.filter { !TrackerTiers.isWebSeedURL($0) } }
