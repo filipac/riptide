@@ -9,7 +9,7 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.sidebarSelection) {
             Section("Transfers") {
-                ForEach(StatusFilter.allCases, id: \.self) { f in
+                ForEach(StatusFilter.allCases.filter { !StatusFilter.kinds.contains($0) }, id: \.self) { f in
                     let n = model.count(f)
                     if [.all, .active, .recent, .downloading, .seeding, .paused].contains(f) || n > 0 {
                         Label(f.label, systemImage: f.symbol)
@@ -21,6 +21,15 @@ struct SidebarView: View {
                 // Feature filters (Features/Trackers, Features/Media).
                 SeedGoalSidebarRow()
                 MissingDataSidebarRow()
+            }
+            Section("Type") {
+                ForEach(StatusFilter.kinds, id: \.self) { f in
+                    Label(f.label, systemImage: f.symbol)
+                        .badge(model.count(f))
+                        .tag(SidebarItem.status(f))
+                        .help(f == .privateTorrents ? "Torrents with the private flag (private trackers: no DHT or peer exchange, seeding expected)"
+                                                    : "Torrents without the private flag")
+                }
             }
             Section {
                 ForEach(model.library.groups) { group in

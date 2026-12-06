@@ -264,6 +264,7 @@ struct EngineTests {
     req.startMode = .paused
     #expect(try session.add(req).id == id)
 
+    #expect(waitUntil(timeout: 5) { session.statuses().first?.isPrivate == true }, "private flag reaches the status")
     let magnet = try #require(session.magnetURI(id))
     #expect(magnet.hasPrefix("magnet:?xt=urn:btih:\(id)"))
 

@@ -22,7 +22,11 @@ final class LogFile {
 }
 
 enum StatusFilter: String, CaseIterable, Hashable {
-    case all, active, recent, downloading, seeding, completed, paused, queued, checking, errors, trackerErrors
+    case all, active, recent, downloading, seeding, completed, paused, queued, checking, errors, trackerErrors,
+         privateTorrents, publicTorrents
+
+    /// Shown in their own sidebar section rather than under Transfers.
+    static let kinds: [StatusFilter] = [.privateTorrents, .publicTorrents]
 
     var label: String {
         switch self {
@@ -36,6 +40,8 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .checking: "Checking"
         case .errors: "Errors"
         case .recent: "Recently Downloaded"
+        case .privateTorrents: "Private"
+        case .publicTorrents: "Public"
         case .trackerErrors: "Tracker errors"
         }
     }
@@ -52,6 +58,8 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .checking: "magnifyingglass.circle"
         case .errors: "exclamationmark.triangle"
         case .recent: "clock.arrow.circlepath"
+        case .privateTorrents: "lock"
+        case .publicTorrents: "globe"
         case .trackerErrors: "antenna.radiowaves.left.and.right.slash"
         }
     }
@@ -72,6 +80,8 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .errors: t.activity == .error
         case .trackerErrors: trackerErrors.contains(t.id)
         case .recent: t.completed(since: recentSince)
+        case .privateTorrents: t.isPrivate
+        case .publicTorrents: !t.isPrivate
         }
     }
 }

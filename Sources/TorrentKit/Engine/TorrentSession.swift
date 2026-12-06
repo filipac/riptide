@@ -450,7 +450,7 @@ extension TorrentStatus {
             scrapeIncomplete: Int(s.num_incomplete), addedDate: Date(timeIntervalSince1970: TimeInterval(s.added_time)),
             completedDate: s.completed_time > 0 ? Date(timeIntervalSince1970: TimeInterval(s.completed_time)) : nil,
             seedingSeconds: s.seeding_seconds, activeSeconds: s.active_seconds, fileCount: Int(s.num_files),
-            queuePosition: Int(s.queue_position))
+            queuePosition: Int(s.queue_position), isPrivate: s.is_private)
     }
 }
 

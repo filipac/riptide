@@ -44,6 +44,7 @@ private struct GeneralTab: View {
                 LabeledContent("Status", value: t.error.isEmpty ? t.activity.label : "Error: \(t.error)")
                 LabeledContent("Progress", value: "\(Fmt.percent(t.progress)) of \(Fmt.bytes(t.totalWanted))")
                 LabeledContent("Location") { Text(t.savePath).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+                LabeledContent("Type", value: t.isPrivate ? "Private (tracker only, no DHT or peer exchange)" : "Public")
                 LabeledContent("Info hash") { Text(t.id).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
             }
             Section("Transfer") {
@@ -83,6 +84,10 @@ private struct GeneralTab: View {
                 Toggle("Download in order", isOn: Binding(get: { t.isSequential }, set: { model.setSequential([t.id], $0) }))
                 Toggle("Public torrent: stop when finished, don't seed", isOn: Binding(
                     get: { meta.noSeeding }, set: { model.setNoSeeding([t.id], $0) }))
+                if meta.noSeeding && t.isPrivate {
+                    Label("This torrent is private: its tracker probably expects you to seed it.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
             }
         }
         .formStyle(.grouped)

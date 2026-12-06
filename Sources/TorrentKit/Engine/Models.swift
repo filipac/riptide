@@ -54,6 +54,8 @@ public struct TorrentStatus: Identifiable, Sendable, Hashable {
     public var activeSeconds: Int64
     public var fileCount: Int
     public var queuePosition: Int
+    /// The private flag (private trackers: no DHT/PEX, seeding expected). False until metadata is known.
+    public var isPrivate: Bool
 
     public init(id: String, name: String, savePath: String = "", error: String = "", currentTracker: String = "",
                 rawState: Int32 = 3, isPaused: Bool = false, isAutoManaged: Bool = true, isSequential: Bool = false,
@@ -63,7 +65,8 @@ public struct TorrentStatus: Identifiable, Sendable, Hashable {
                 downloaded: Int64 = 0, downloadRate: Int = 0, uploadRate: Int = 0, connectedSeeds: Int = 0,
                 connectedPeers: Int = 0, swarmSeeds: Int = 0, swarmPeers: Int = 0, scrapeComplete: Int = -1,
                 scrapeIncomplete: Int = -1, addedDate: Date = Date(), completedDate: Date? = nil,
-                seedingSeconds: Int64 = 0, activeSeconds: Int64 = 0, fileCount: Int = 1, queuePosition: Int = -1) {
+                seedingSeconds: Int64 = 0, activeSeconds: Int64 = 0, fileCount: Int = 1, queuePosition: Int = -1,
+                isPrivate: Bool = false) {
         self.id = id
         self.name = name
         self.savePath = savePath
@@ -99,6 +102,7 @@ public struct TorrentStatus: Identifiable, Sendable, Hashable {
         self.activeSeconds = activeSeconds
         self.fileCount = fileCount
         self.queuePosition = queuePosition
+        self.isPrivate = isPrivate
     }
 
     public var activity: TorrentActivity {

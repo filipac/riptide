@@ -116,6 +116,7 @@ typedef struct {
     int64_t active_seconds;
     int num_files;
     int queue_position;              /* -1 when not queued (seeding / not auto-managed) */
+    bool is_private;                 /* the torrent's private flag (false while metadata is unknown) */
 } rt_torrent_status;
 
 typedef void (*rt_status_cb)(void *ctx, const rt_torrent_status *st);

@@ -476,6 +476,7 @@ void rt_session_get_status(rt_session *s, void *ctx, rt_status_cb cb) {
         auto const ti = st.torrent_file.lock();
         o.num_files = ti ? real_file_count(*ti) : 0;
         o.queue_position = static_cast<int>(st.queue_position);
+        o.is_private = ti ? ti->priv() : false;
         cb(ctx, &o);
     }
 }
