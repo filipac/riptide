@@ -225,6 +225,50 @@ struct EngineTests {
         #expect(done, "after the recheck the download should continue: \(String(describing: status()))")
     }
 
+    /// The iPad app is often killed rather than quit (a reinstall, iPadOS ending a suspended app), so nothing is saved
+    /// at exit. A periodic `saveResumeData(onlyIfModified:)` must leave enough on disk to resume where it was.
+    @Test func periodicResumeSaveKeepsProgressAfterAKill() throws {
+        let root = try makeTempDir("killed")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"), settings: loopbackSettings())
+        defer { seeder.close() }
+        let state = root.appendingPathComponent("leecher-state")
+        let leecher = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+        seedReq.seedModeIfComplete = true
+        seedReq.startMode = .forced
+        let seeded = try seeder.add(seedReq)
+        seeder.setLimits(seeded.id, downloadBps: 0, uploadBps: 256 * 1024)
+        let downloads = root.appendingPathComponent("downloads")
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: downloads.path)
+        leechReq.startMode = .forced
+        let id = try leecher.add(leechReq).id
+        let resumeFile = leecher.resumeDirectory.appendingPathComponent("\(id).fastresume")
+        #expect(waitUntil(timeout: 10) { _ = leecher.pollEvents(); return FileManager.default.fileExists(atPath: resumeFile.path)
+            && seeder.listenPort > 0 && leecher.listenPort > 0 })
+        let atAdd = try Data(contentsOf: resumeFile)
+        leecher.connectPeer(id, ip: "127.0.0.1", port: seeder.listenPort)
+        func progress() -> Double { _ = seeder.pollEvents(); _ = leecher.pollEvents(); return leecher.statuses().first?.progress ?? 0 }
+        #expect(waitUntil(timeout: 20) { progress() > 0.2 }, "transfer starts")
+
+        leecher.saveResumeData(onlyIfModified: true)
+        #expect(waitUntil(timeout: 5) { _ = progress(); return (try? Data(contentsOf: resumeFile)) != atAdd }, "resume file rewritten")
+        let saved = progress()
+        // What a killed app leaves behind: the state folder as it is now (closing would save again).
+        let killed = root.appendingPathComponent("killed-state")
+        try FileManager.default.copyItem(at: state, to: killed)
+        leecher.close()
+
+        let relaunched = try TorrentSession(stateDirectory: killed, settings: loopbackSettings())
+        defer { relaunched.close() }
+        #expect(relaunched.restoreSavedTorrents().restored == [id])
+        #expect(waitUntil(timeout: 10) {
+            guard let s = relaunched.statuses().first else { return false }
+            return s.activity != .checking && s.progress >= saved * 0.9
+        }, "progress kept after the kill: saved \(saved), now \(String(describing: relaunched.statuses().first?.progress))")
+    }
+
     @Test func resumeDataSurvivesRestartAndRemoveDeletesIt() throws {
         let root = try makeTempDir("resume")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -496,4 +540,44 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
         guard let s = session.statuses().first else { return false }
         return s.isSeeding && s.progress == 1 && s.activity != .checking
     }, "re-check at the new path finds the data: \(String(describing: session.statuses().first))")
+}
+
+/// iPad reinstall: the sandbox folder moved while the app wasn't running. Restoring with the new path keeps the
+/// saved progress (no re-check); without it libtorrent finds no files and starts from 0 %.
+@Test func restoreWithMovedPathKeepsProgress() throws {
+    let root = try makeTempDir("restore-moved")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let old = root.appendingPathComponent("old/Documents", isDirectory: true)
+    try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+    let file = old.appendingPathComponent("movie.mkv")
+    try Data((0..<600_000).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: file)
+    let opts = TorrentSession.CreateOptions(source: file, output: root.appendingPathComponent("movie.torrent"))
+    let id = try TorrentSession.createTorrent(opts) { _, _ in }
+    let state = root.appendingPathComponent("state")
+    do {
+        let session = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        var req = TorrentSession.AddRequest(source: .torrentFile(opts.output), savePath: old.path)
+        req.startMode = .forced
+        _ = try session.add(req)
+        #expect(waitUntil(timeout: 10) { _ = session.pollEvents(); return session.statuses().first?.isSeeding == true })
+        session.close()  // saves resume data with all pieces
+    }
+    let new = root.appendingPathComponent("new/Documents", isDirectory: true)
+    try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: old, to: new)
+
+    let session = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+    defer { session.close() }
+    var asked: [String] = []
+    let restored = session.restoreSavedTorrents { saved in
+        asked.append(saved)
+        return saved.hasPrefix(old.path) ? new.path + saved.dropFirst(old.path.count) : nil
+    }
+    #expect(restored.restored == [id])
+    #expect(asked == [old.path])
+    #expect(waitUntil(timeout: 10) {
+        _ = session.pollEvents()
+        guard let s = session.statuses().first else { return false }
+        return s.savePath == new.path && s.isSeeding && s.progress == 1
+    }, "restored at the new path: \(String(describing: session.statuses().first))")
 }

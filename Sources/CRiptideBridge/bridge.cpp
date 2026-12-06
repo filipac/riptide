@@ -382,6 +382,8 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
         if (s->torrents.count(id)) return RT_ADD_DUPLICATE;
     }
 
+    // A resume file keeps its own save path unless the caller gives one (the iPad's sandbox folder can move).
+    if (from_resume && p->save_path && *p->save_path) atp.save_path = p->save_path;
     if (!from_resume) {
         if (p->save_path) atp.save_path = p->save_path;
         switch (p->start_mode) {

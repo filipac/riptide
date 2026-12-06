@@ -87,6 +87,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSLocalNetworkUsageDescription: Riptide connects to peers on your network and receives torrents sent from your Mac.
         NSBonjourServices: [_riptide._tcp]
+        # Continued processing tasks (finishing downloads in the background), one identifier per request.
+        BGTaskSchedulerPermittedIdentifiers: [app.riptide.RiptidePad.downloads.*]
         CFBundleURLTypes:
           - CFBundleURLName: Magnet link
             CFBundleURLSchemes: [magnet]

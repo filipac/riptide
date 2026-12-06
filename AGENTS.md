@@ -57,12 +57,22 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
 - **App (iPad/Sources):** `PadModel` (1 s polling, Add sheet, actions, Send-to peers retried), `PadSharing`
   (receives Send to over Bonjour with TorrentKit's ShareMessage/ShareTransport), `PadViews` (split view list +
   detail with Files/Peers/Trackers/Info, Add sheet, Settings). Formatting.swift is shared with the Mac app.
-- **Paths:** the sandbox path can change on reinstall; at launch torrents under an old …/Documents are re-pointed
-  with `TorrentSession.resetSavePath` (libtorrent reset_save_path_unchecked; engine test
+- **Paths:** the sandbox path can change on reinstall; at launch `restoreSavedTorrents(movedPath:)` rewrites each
+  resume file's save path before libtorrent looks for the files (old …/Documents → current Documents, picked folders
+  that resolve elsewhere), so saved progress counts without hashing everything again (engine test
+  `restoreWithMovedPathKeepsProgress`; re-pointing a running torrent with `resetSavePath` needs a `recheck`, test
   `resetSavePathFindsMovedFiles`). Folders picked in Files are security-scoped bookmarks, all re-opened at launch
-  (torrents keep needing access) and re-pointed if they resolve elsewhere.
-- **Limits:** iPadOS suspends the app soon after it leaves the screen, so transfers run while it's open ("Keep the
-  screen awake while downloading"). Not done yet: Swarm Map, sending from the iPad, background continuation.
+  (torrents keep needing access).
+- **Resume data:** the app is usually killed, not quit (build-ipad.sh's relaunch, iPadOS ending a suspended app), so
+  PadModel saves changed torrents' resume data every 30 s and on entering the background
+  (`periodicResumeSaveKeepsProgressAfterAKill`). Without a usable save path libtorrent finds no files and shows 0 %;
+  with stale resume data but files in place it re-checks them and finds the pieces.
+- **Background:** `DownloadContinuation` (PadBackground.swift) requests an iPadOS 26 `BGContinuedProcessingTask`
+  (wildcard id `app.riptide.RiptidePad.downloads.*` in BGTaskSchedulerPermittedIdentifiers) after adding/resuming
+  downloads and when the scene goes `.inactive`; the system shows it as a Live Activity (Lock Screen / banner on
+  iPad) with our title, subtitle and byte progress, and a Stop button. It ends when nothing downloads; expiry saves
+  resume data. Setting: "Keep downloading in the background" (`backgroundDownloads`, on by default). Without it,
+  transfers run only while the app is open ("Keep the screen awake while downloading").
 
 ## Feature modules (Sources/Riptide/Features/*)
 

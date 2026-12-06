@@ -84,7 +84,9 @@ final class PadModel: SwarmMapSource {
 
     let stateDirectory: URL
     let sharing = PadSharing()
+    @ObservationIgnored let continuation = DownloadContinuation()
     @ObservationIgnored private(set) var session: TorrentSession?
+    @ObservationIgnored private var lastResumeSave = Date()
     @ObservationIgnored private let engineQueue = DispatchQueue(label: "app.riptide.pad.engine", qos: .userInitiated)
     @ObservationIgnored private let settingsStore: JSONStore<EngineSettings>
     @ObservationIgnored private var timer: Timer?
@@ -214,18 +216,15 @@ final class PadModel: SwarmMapSource {
             let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
                                        settings: libtorrentSettings())
             session = s
-            _ = s.restoreSavedTorrents()
-            repairSavePaths(s)
-            for t in s.statuses() {
-                if let move = movedFolders.first(where: { t.savePath.hasPrefix($0.old) }) {
-                    s.resetSavePath(t.id, to: move.new + t.savePath.dropFirst(move.old.count))
-                }
-            }
+            let docs = EngineSettings.platformDownloads
+            let picked = openFolders.map(\.path)
+            _ = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
         } catch {
             engineError = error.localizedDescription
             return
         }
         sharing.start(model: self)
+        continuation.register(model: self)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated { PadModel.shared.tick() }
         }
@@ -249,16 +248,15 @@ final class PadModel: SwarmMapSource {
         }
     }
 
-    /// iPadOS may give the app a new sandbox path on reinstall (weekly with a free developer account); the
-    /// downloads moved with it, so point torrents saved under an old …/Documents at the current one.
-    private func repairSavePaths(_ s: TorrentSession) {
-        let docs = EngineSettings.platformDownloads
-        let picked = Set(openFolders.map(\.path))
-        for t in s.statuses() where !t.savePath.hasPrefix(docs) && !picked.contains(where: { t.savePath.hasPrefix($0) }) {
-            guard let range = t.savePath.range(of: "/Documents") else { continue }
-            let rest = t.savePath[range.upperBound...]
-            s.resetSavePath(t.id, to: docs + rest)
-        }
+    /// Where a torrent saved in `saved` is now, or nil if that folder didn't move. iPadOS may give the app a new
+    /// sandbox path on reinstall (weekly with a free developer account) and the downloads move with it; a folder
+    /// picked in Files may resolve somewhere else. Applied before restoring, so the saved progress still counts.
+    nonisolated static func currentPath(of saved: String, documents docs: String, picked: [String],
+                                        moved: [(old: String, new: String)]) -> String? {
+        if let move = moved.first(where: { saved.hasPrefix($0.old) }) { return move.new + saved.dropFirst(move.old.count) }
+        if saved.hasPrefix(docs) || picked.contains(where: { saved.hasPrefix($0) }) { return nil }
+        guard let range = saved.range(of: "/Documents") else { return nil }
+        return docs + saved[range.upperBound...]
     }
 
     private func tick() {
@@ -266,7 +264,12 @@ final class PadModel: SwarmMapSource {
         tickInFlight = true
         let inspected = selection
         let tab = detailTab
+        let saveResume = Date().timeIntervalSince(lastResumeSave) > 30
+        if saveResume { lastResumeSave = Date() }
         engineQueue.async {
+            // Progress survives a crash or a forced relaunch (build-ipad.sh, iPadOS killing a suspended app):
+            // libtorrent writes resume files only for torrents that changed.
+            if saveResume { session.saveResumeData(onlyIfModified: true) }
             let statuses = session.statuses()
             _ = session.pollEvents()
             var details: PadDetails?
@@ -288,6 +291,7 @@ final class PadModel: SwarmMapSource {
                 model.updateTransferring()
                 model.retryManualPeers()
                 model.updateIdleTimer()
+                model.continuation.tick()
             }
         }
     }
@@ -376,6 +380,15 @@ final class PadModel: SwarmMapSource {
             } catch {
                 errorMessage = "Couldn't add \(e.name): \(error.localizedDescription)"
             }
+        }
+        if start { continueInBackgroundSoon() }
+    }
+
+    /// Ask for background time once the new downloads show up in the next poll.
+    private func continueInBackgroundSoon() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.continuation.beginIfNeeded()
         }
     }
 
@@ -482,14 +495,14 @@ final class PadModel: SwarmMapSource {
     // MARK: Actions
 
     func pause(_ id: String) { session?.pause(id) }
-    func resume(_ id: String) { session?.resume(id) }
+    func resume(_ id: String) { session?.resume(id); continueInBackgroundSoon() }
     func remove(_ id: String, deleteData: Bool) {
         session?.remove(id, deleteFiles: deleteData)
         if selection == id { selection = nil }
         manualPeers[id] = nil
     }
     func pauseAll() { torrents.forEach { session?.pause($0.id) } }
-    func resumeAll() { torrents.forEach { session?.resume($0.id) } }
+    func resumeAll() { torrents.forEach { session?.resume($0.id) }; continueInBackgroundSoon() }
     func setFilePriority(_ id: String, file: Int, priority: Int) { session?.setFilePriority(id, file: file, priority: priority) }
     func status(_ id: String) -> TorrentStatus? { torrents.first { $0.id == id } }
     func magnet(_ id: String) -> String? { session?.magnetURI(id) }

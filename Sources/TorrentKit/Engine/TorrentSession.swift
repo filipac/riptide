@@ -126,13 +126,20 @@ public final class TorrentSession: @unchecked Sendable {
     }
 
     /// Re-adds every torrent saved in the resume directory. Returns ids and failures.
-    public func restoreSavedTorrents() -> (restored: [String], failed: [(file: String, error: String)]) {
+    /// `movedPath` maps a torrent's saved folder to where it is now (nil = unchanged). Changing it here, before
+    /// libtorrent looks for the files, keeps the saved progress without hashing everything again.
+    public func restoreSavedTorrents(movedPath: ((String) -> String?)? = nil) -> (restored: [String], failed: [(file: String, error: String)]) {
         let files = (try? FileManager.default.contentsOfDirectory(at: resumeDirectory, includingPropertiesForKeys: nil)) ?? []
         var restored: [String] = []
         var failed: [(String, String)] = []
         for url in files where url.pathExtension == "fastresume" {
             do {
-                let r = try add(AddRequest(source: .resumeFile(url), savePath: ""))
+                var path = ""
+                if let movedPath, let data = try? Data(contentsOf: url),
+                   let saved = (try? Bencode.decode(data))?["save_path"]?.string, let now = movedPath(saved), now != saved {
+                    path = now
+                }
+                let r = try add(AddRequest(source: .resumeFile(url), savePath: path))
                 restored.append(r.id)
             } catch {
                 failed.append((url.lastPathComponent, error.localizedDescription))

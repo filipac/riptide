@@ -15,6 +15,9 @@ struct RiptidePadApp: App {
                 .onOpenURL { model.open($0) }
         }
         .onChange(of: scenePhase) { _, phase in
+            // Leaving the screen: downloads that were already running at launch get the background task too
+            // (it can only be requested while the app is still in front; .inactive is the last moment).
+            if phase == .inactive { model.continuation.beginIfNeeded() }
             if phase == .background { model.enteredBackground() }
         }
     }
