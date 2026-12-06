@@ -113,6 +113,10 @@ struct ContentView: View {
                 Label("Speed Limit", systemImage: "tortoise")
             }
             .help("Alternative speed limits")
+            Toggle(isOn: Binding(get: { model.settings.prioritizeDownloads }, set: { model.settings.prioritizeDownloads = $0 })) {
+                Label("Prioritize Downloads", systemImage: "arrow.down.to.line")
+            }
+            .help("While something downloads, cap uploads at \(model.settings.prioritizedUploadKBps) KB/s (⌥⌘D)")
             Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
         }
     }
@@ -208,6 +212,10 @@ struct StatusBar: View {
                 .frame(width: 92, alignment: .leading)
             if model.settings.altSpeedEnabled {
                 Label("Turtle", systemImage: "tortoise.fill").foregroundStyle(.orange)
+            }
+            if model.downloadPriorityActive {
+                Label("Downloads first · ↑ ≤ \(model.settings.prioritizedUploadKBps) KB/s", systemImage: "arrow.down.to.line")
+                    .foregroundStyle(.blue)
             }
             Spacer()
             Text("\(model.torrents.count) torrents · DHT \(model.dhtNodes) nodes")

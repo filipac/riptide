@@ -120,6 +120,10 @@ struct RiptideCommands: Commands {
                 get: { model.settings.altSpeedEnabled },
                 set: { model.settings.altSpeedEnabled = $0 }))
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+            Toggle("Prioritize Downloads", isOn: Binding(
+                get: { model.settings.prioritizeDownloads },
+                set: { model.settings.prioritizeDownloads = $0 }))
+                .keyboardShortcut("d", modifiers: [.command, .option])
             Divider()
             Button("Statistics") { openWindow(id: "stats") }
                 .keyboardShortcut("s", modifiers: [.command, .option])

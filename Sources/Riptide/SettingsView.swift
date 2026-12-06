@@ -163,6 +163,15 @@ private struct SpeedSettings: View {
                 OptionalLimit(title: "Upload limit", enabled: $model.settings.uploadLimitEnabled,
                               value: $model.settings.uploadLimitKBps, suffix: "KB/s")
             }
+            Section {
+                Toggle("Prioritize downloads", isOn: $model.settings.prioritizeDownloads)
+                NumberField(title: "Upload cap while downloading", value: $model.settings.prioritizedUploadKBps, suffix: "KB/s")
+                    .disabled(!model.settings.prioritizeDownloads)
+            } header: {
+                Text("Prioritize downloads")
+            } footer: {
+                Text("On a shared or asymmetric connection a saturated upload slows downloads. While a torrent is downloading (data in the last 30 s), uploads are capped; full upload speed returns when downloads finish or stall.\(model.downloadPriorityActive ? " Active now." : "")")
+            }
             Section("Alternative speed (turtle)") {
                 Toggle("Use alternative limits now", isOn: $model.settings.altSpeedEnabled)
                 NumberField(title: "Download", value: $model.settings.altDownloadKBps, suffix: "KB/s")

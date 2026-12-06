@@ -64,6 +64,9 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public var altSpeedEnabled = false
     public var altDownloadKBps = 500
     public var altUploadKBps = 250
+    /// While something is downloading, cap uploads so a shared/asymmetric line keeps download speed.
+    public var prioritizeDownloads = false
+    public var prioritizedUploadKBps = 500
 
     // Connections (all off = unlimited by default)
     public var globalMaxConnectionsEnabled = false
@@ -103,7 +106,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     /// - Parameters:
     ///   - listenInterfaces: from `listenInterfaces(snapshot:)` (depends on the Mac's current addresses).
     ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
-    public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int) -> [String: String] {
+    ///   - downloadsActive: something is downloading right now (enables the prioritize-downloads cap).
+    public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int, downloadsActive: Bool = false) -> [String: String] {
         var s: [String: String] = [:]
         func set(_ k: String, _ v: Int) { s[k] = String(v) }
         func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
@@ -130,7 +134,11 @@ public struct EngineSettings: Codable, Equatable, Sendable {
 
         // Bandwidth (bytes/s, 0 = unlimited)
         let down = altSpeedEnabled ? altDownloadKBps : (downloadLimitEnabled ? downloadLimitKBps : 0)
-        let up = altSpeedEnabled ? altUploadKBps : (uploadLimitEnabled ? uploadLimitKBps : 0)
+        var up = altSpeedEnabled ? altUploadKBps : (uploadLimitEnabled ? uploadLimitKBps : 0)
+        if prioritizeDownloads && downloadsActive {
+            let cap = max(1, prioritizedUploadKBps)
+            up = up == 0 ? cap : min(up, cap)
+        }
         set("download_rate_limit", max(0, down) * 1024)
         set("upload_rate_limit", max(0, up) * 1024)
         set("rate_limit_ip_overhead", false)
@@ -251,7 +259,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
         case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
         case downloadLimitEnabled, downloadLimitKBps, uploadLimitEnabled, uploadLimitKBps, altSpeedEnabled,
-             altDownloadKBps, altUploadKBps
+             altDownloadKBps, altUploadKBps, prioritizeDownloads, prioritizedUploadKBps
         case globalMaxConnectionsEnabled, globalMaxConnections, perTorrentMaxConnectionsEnabled,
              perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
              perTorrentUploadSlots
@@ -287,6 +295,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         altSpeedEnabled = v(.altSpeedEnabled, d.altSpeedEnabled)
         altDownloadKBps = v(.altDownloadKBps, d.altDownloadKBps)
         altUploadKBps = v(.altUploadKBps, d.altUploadKBps)
+        prioritizeDownloads = v(.prioritizeDownloads, d.prioritizeDownloads)
+        prioritizedUploadKBps = v(.prioritizedUploadKBps, d.prioritizedUploadKBps)
         globalMaxConnectionsEnabled = v(.globalMaxConnectionsEnabled, d.globalMaxConnectionsEnabled)
         globalMaxConnections = v(.globalMaxConnections, d.globalMaxConnections)
         perTorrentMaxConnectionsEnabled = v(.perTorrentMaxConnectionsEnabled, d.perTorrentMaxConnectionsEnabled)

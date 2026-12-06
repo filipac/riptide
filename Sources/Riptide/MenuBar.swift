@@ -99,6 +99,11 @@ struct MenuBarPanel: View {
                 Button("Open Riptide") { DockVisibility.showApp(); openWindow(id: "main") }
                 Button("Statistics") { DockVisibility.showApp(); openWindow(id: "stats") }
                 Spacer()
+                Toggle(isOn: Binding(get: { model.settings.prioritizeDownloads }, set: { model.settings.prioritizeDownloads = $0 })) {
+                    Image(systemName: "arrow.down.to.line")
+                }
+                .toggleStyle(.button)
+                .help("Prioritize downloads: cap uploads while something downloads")
                 Toggle(isOn: Binding(get: { model.settings.altSpeedEnabled }, set: { model.settings.altSpeedEnabled = $0 })) {
                     Image(systemName: "tortoise")
                 }

@@ -296,7 +296,8 @@ final class AppModel {
 
     func libtorrentSettings() -> [String: String] {
         appliedListen = settings.listenInterfaces(snapshot: lastSnapshot)
-        return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit)
+        return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit,
+                                           downloadsActive: downloadPriorityActive)
     }
 
     private func settingsDidChange(from old: EngineSettings) {
@@ -560,10 +561,27 @@ final class AppModel {
     /// Torrents uploading or downloading now, held for a few seconds after traffic stops so the
     /// Active list doesn't flap as rates dip to zero between pieces.
     private(set) var transferring: Set<String> = []
+    /// Prioritize-downloads mode is currently capping uploads.
+    private(set) var downloadPriorityActive = false
+    @ObservationIgnored private var lastDownloadTraffic: Date?
     /// Torrent id → the tracker's last rejection ("Unregistered torrent", …); cleared by a successful announce.
     private(set) var trackerErrors: [String: String] = [:]
     @ObservationIgnored private var lastTransfer: [String: Date] = [:]
     private static let activeHold: TimeInterval = 10
+
+    /// Caps uploads while a download is actually moving data (or did in the last 30 s), so a stalled
+    /// download doesn't hold the cap forever.
+    private func updateDownloadPriority() {
+        let now = Date()
+        if torrents.contains(where: { $0.downloadRate > 0 && $0.remaining > 0 }) { lastDownloadTraffic = now }
+        let downloading = lastDownloadTraffic.map { now.timeIntervalSince($0) < 30 } ?? false
+        let active = settings.prioritizeDownloads && downloading
+        guard active != downloadPriorityActive else { return }
+        downloadPriorityActive = active
+        try? session?.apply(settings: libtorrentSettings())
+        log(active ? "Downloads in progress: uploads capped at \(settings.prioritizedUploadKBps) KB/s"
+                   : "Downloads finished: upload cap lifted")
+    }
 
     private func updateTransferring() {
         let now = Date()

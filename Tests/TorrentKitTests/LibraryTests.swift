@@ -310,3 +310,20 @@ struct StatisticsTests {
         #expect(abs(h.ratio - 4.6197) < 0.001)
     }
 }
+
+struct PrioritizeDownloadsTests {
+    @Test func capsUploadsOnlyWhileDownloading() {
+        var s = EngineSettings()
+        s.prioritizeDownloads = true
+        s.prioritizedUploadKBps = 300
+        #expect(s.libtorrentSettings(listenInterfaces: "x", openFileLimit: 4096, downloadsActive: false)["upload_rate_limit"] == "0")
+        #expect(s.libtorrentSettings(listenInterfaces: "x", openFileLimit: 4096, downloadsActive: true)["upload_rate_limit"] == String(300 * 1024))
+        // A stricter existing limit wins.
+        s.uploadLimitEnabled = true
+        s.uploadLimitKBps = 100
+        #expect(s.libtorrentSettings(listenInterfaces: "x", openFileLimit: 4096, downloadsActive: true)["upload_rate_limit"] == String(100 * 1024))
+        s.prioritizeDownloads = false
+        s.uploadLimitEnabled = false
+        #expect(s.libtorrentSettings(listenInterfaces: "x", openFileLimit: 4096, downloadsActive: true)["upload_rate_limit"] == "0")
+    }
+}
