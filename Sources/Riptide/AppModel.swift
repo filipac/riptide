@@ -608,8 +608,7 @@ final class AppModel {
     // MARK: Derived data
 
     var rows: [TorrentRow] {
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        let filtered = torrents.filter { t in
+        let inView = torrents.filter { t in
             switch sidebarSelection {
             case .status(let f):
                 if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys),
@@ -620,8 +619,10 @@ final class AppModel {
             case .feature(let key): if !features.matches(key, t, model: self) { return false }
             case nil: break
             }
-            return query.isEmpty || t.name.lowercased().contains(query)
+            return true
         }
+        // Typo-tolerant, separator-agnostic name search (TorrentKit/Library/Search.swift).
+        let filtered = SearchQuery(searchText).filter(inView) { $0.name }
         let groups = Dictionary(uniqueKeysWithValues: library.groups.map { ($0.id, $0) })
         let rows = filtered.map { t in
             TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
