@@ -58,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         // Torrent files and magnet links are delivered through application(_:open:).
         // Show the Dock icon only while a window is open (menu bar mode); re-evaluate as windows come and go.
+        // Mini mode survives a relaunch: swap the main window for the mini window once SwiftUI has opened it.
+        if UserDefaults.standard.bool(forKey: MiniWindowPrefs.openKey) {
+            DispatchQueue.main.async { MainActor.assumeIsolated { AppModel.shared.switchToMiniWindow() } }
+        }
         let center = NotificationCenter.default
         for name in [NSWindow.willCloseNotification, NSWindow.didBecomeKeyNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
@@ -142,6 +146,8 @@ struct RiptideCommands: Commands {
                 set: { model.settings.prioritizeDownloads = $0 }))
                 .keyboardShortcut("d", modifiers: [.command, .option])
             Divider()
+            Button("Mini Window") { model.toggleMiniWindow() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             Button("Statistics") { openWindow(id: "stats") }
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Test Connectivity") { model.connectivity.testNow() }

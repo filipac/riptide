@@ -86,6 +86,10 @@ struct ContentView: View {
         .task {
             model.openSettingsAction = { openSettings() }
             model.openStatsAction = { openWindow(id: "stats") }
+            // The menu bar item normally provides this; without it the mini window still needs a way back.
+            if model.openMainWindowAction == nil {
+                model.openMainWindowAction = { DockVisibility.showApp(); openWindow(id: "main") }
+            }
             offerTransmissionImportOnce()
         }
     }
@@ -129,6 +133,8 @@ struct ContentView: View {
             .help("While something downloads, cap uploads at \(model.settings.prioritizedUploadKBps) KB/s (⌥⌘D)")
             Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
                 .help("Show or hide the inspector")
+            Button { model.switchToMiniWindow() } label: { Label("Mini Window", systemImage: "pip.enter") }
+                .help("Switch to a small window with the active torrents (⇧⌘M)")
         }
     }
 

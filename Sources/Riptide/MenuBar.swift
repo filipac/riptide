@@ -19,7 +19,8 @@ enum MenuBarPrefs {
 @MainActor
 enum DockVisibility {
     static func update() {
-        let titledWindowOpen = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+        // The mini window is a floating panel, not a reason to keep the Dock icon.
+        let titledWindowOpen = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is MiniPanel) }
         let accessory = MenuBarPrefs.enabled && MenuBarPrefs.hideDock && !titledWindowOpen
         let policy: NSApplication.ActivationPolicy = accessory ? .accessory : .regular
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
@@ -137,9 +138,13 @@ struct MenuBarPanel: View {
 
             Divider()
             HStack {
-                Button("Open Riptide") { DockVisibility.showApp(); openWindow(id: "main") }
-                Button("Statistics") { DockVisibility.showApp(); openWindow(id: "stats") }
+                Button("Open Riptide") { MenuBarPanelControl.close(); model.switchToMainWindow() }
+                Button("Statistics") { MenuBarPanelControl.close(); DockVisibility.showApp(); openWindow(id: "stats") }
                 Spacer()
+                Button { MenuBarPanelControl.close(); model.switchToMiniWindow() } label: {
+                    Image(systemName: "pip.enter")
+                }
+                .help("Mini window with the active torrents (⇧⌘M)")
                 Toggle(isOn: Binding(get: { model.settings.prioritizeDownloads }, set: { model.settings.prioritizeDownloads = $0 })) {
                     Image(systemName: "arrow.down.to.line")
                 }
@@ -158,12 +163,91 @@ struct MenuBarPanel: View {
                     if anyRunning { model.pause(ids) } else { model.start(ids) }
                 }
                 Spacer()
-                Button("Settings…") { DockVisibility.showApp(); openSettings() }
+                Button("Settings…") { MenuBarPanelControl.close(); DockVisibility.showApp(); openSettings() }
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding(12)
         .frame(width: 330)
+        .background(WindowReader { MenuBarPanelControl.panel = $0 })
+        .onAppear { MenuBarPanelControl.startWatchingClicks() }
+        .onDisappear { MenuBarPanelControl.stopWatchingClicks() }
+    }
+}
+
+/// Closing the MenuBarExtra panel ourselves (SwiftUI has no API for it on macOS 14).
+///
+/// The panel only closes on its own when it loses key status, and it isn't always key (the app may not be
+/// active when the icon is clicked), so clicks elsewhere sometimes left it open. Clicks outside it now close it,
+/// and so do the buttons that open a window. Closing goes through the status item's own button so SwiftUI's
+/// presented state stays in sync; hiding the window directly would leave it "open" and the next click on the
+/// icon would do nothing.
+@MainActor
+enum MenuBarPanelControl {
+    static weak var panel: NSWindow?
+    private static var monitors: [Any] = []
+
+    static func close() {
+        guard let panel, panel.isVisible else { return }
+        if let button = statusButton() { button.performClick(nil) } else { panel.orderOut(nil) }
+    }
+
+    static func startWatchingClicks() {
+        stopWatchingClicks()
+        let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        // Clicks in other apps, the desktop or other menu bar items.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mouseDown, handler: { _ in
+            MainActor.assumeIsolated { close() }
+        }) { monitors.append(global) }
+        // Clicks in Riptide's own windows. Clicks on the menu bar icon toggle the panel themselves.
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { event in
+            MainActor.assumeIsolated {
+                let window = event.window
+                let onIcon = window.map { String(describing: type(of: $0)).contains("StatusBar") } ?? false
+                if window !== panel && !onIcon { close() }
+            }
+            return event
+        }) { monitors.append(local) }
+    }
+
+    static func stopWatchingClicks() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+    }
+
+    private static func statusButton() -> NSStatusBarButton? {
+        for window in NSApp.windows where String(describing: type(of: window)).contains("StatusBar") {
+            if let button = findButton(in: window.contentView) { return button }
+        }
+        return nil
+    }
+
+    private static func findButton(in view: NSView?) -> NSStatusBarButton? {
+        guard let view else { return nil }
+        if let button = view as? NSStatusBarButton { return button }
+        for sub in view.subviews { if let found = findButton(in: sub) { return found } }
+        return nil
+    }
+}
+
+/// Hands out the NSWindow a SwiftUI view lives in.
+struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ReaderView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ReaderView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { onWindow?(window) }
+        }
     }
 }
 

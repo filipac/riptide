@@ -623,15 +623,18 @@ final class AppModel {
         }
         // Typo-tolerant, separator-agnostic name search (TorrentKit/Library/Search.swift).
         let filtered = SearchQuery(searchText).filter(inView) { $0.name }
+        // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
+        return makeRows(filtered).sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
+    }
+
+    func makeRows(_ statuses: [TorrentStatus]) -> [TorrentRow] {
         let groups = Dictionary(uniqueKeysWithValues: library.groups.map { ($0.id, $0) })
-        let rows = filtered.map { t in
+        return statuses.map { t in
             TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
                        stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
                        trackerError: trackerErrors[t.id],
                        noSeeding: library.torrents[t.id]?.noSeeding == true)
         }
-        // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
-        return rows.sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
     }
 
     func count(_ filter: StatusFilter) -> Int {
@@ -782,7 +785,7 @@ final class AppModel {
     }
 
     /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab>, riptide://stats,
-    /// riptide://window/open, riptide://window/close
+    /// riptide://window/open, riptide://window/close, riptide://window/mini (toggles the mini window)
     /// — for scripting and verification.
     private func handleCommand(_ url: URL) {
         switch (url.host, url.path) {
@@ -792,6 +795,8 @@ final class AppModel {
             NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.forEach { $0.performClose(nil) }
         case ("window", "/open"):
             openMainWindowAction?()
+        case ("window", "/mini"):
+            toggleMiniWindow()
         case ("stats", _):
             NSApp.activate()
             openStatsAction?()
