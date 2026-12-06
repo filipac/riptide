@@ -32,13 +32,13 @@ struct SwarmMapView: View {
                                            ? "The map shows torrents that are uploading or downloading and the peers they're connected to."
                                            : "Peers appear here as they connect."))
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { timeline in
                     Canvas { ctx, size in
                         let targets = SwarmLayout.positions(for: scene.layoutInput, ringCapacity: scene.ringCapacity, in: size,
                                                             torrentAtCenter: focus != nil)
                         let positions = motion.step(to: targets, parents: scene.parents, now: timeline.date)
                         SwarmRenderer(scene: scene, positions: positions, hovered: hovered, showCenter: focus == nil,
-                                      time: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate).draw(in: &ctx, size: size)
+                                      motion: motion, animate: !reduceMotion).draw(in: &ctx, size: size)
                     }
                 }
                 .onContinuousHover { phase in
@@ -61,6 +61,8 @@ struct SwarmMapView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { model.mapAppeared(focus: focus) }
+        .onDisappear { model.mapDisappeared(focus: focus) }
         .background(
             RadialGradient(colors: [Color.accentColor.opacity(0.07), .clear], center: .center, startRadius: 20, endRadius: 600)
         )
@@ -90,6 +92,15 @@ struct SwarmMapView: View {
             Text("\(scene.torrents.count) active torrent\(scene.torrents.count == 1 ? "" : "s") · \(scene.peerCount) busy peers"
                  + (scene.hiddenTorrents > 0 ? " · \(scene.hiddenTorrents) quieter torrents not shown" : ""))
                 .foregroundStyle(.secondary)
+            Picker("Refresh", selection: Binding(get: { model.mapRefreshInterval }, set: { model.setMapRefresh($0) })) {
+                Text("Every 2 s").tag(2.0)
+                Text("Every second").tag(1.0)
+                Text("Twice a second").tag(0.5)
+                Text("4 times a second").tag(0.25)
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("How often the map fetches peers and speeds. Faster costs a little CPU, only while a map is open.")
         }
         .font(.caption)
         .padding(10)
@@ -180,22 +191,23 @@ struct SwarmScene {
         }
         if let focus {
             // Inspector ▸ Map: this torrent and every peer (idle ones faded), from the inspector's peer list.
-            let peers = model.details?.id == focus ? model.details?.peers ?? [] : []
-            torrents = model.status(focus).map { [node($0, slot: 0, peers, includeIdle: true)] } ?? []
+            let peers = model.mapPeers[focus] ?? (model.details?.id == focus ? model.details?.peers ?? [] : [])
+            torrents = (model.mapStatuses[focus] ?? model.status(focus)).map { [node($0, slot: 0, peers, includeIdle: true)] } ?? []
             ringCapacity = 1
             hiddenTorrents = 0
             totalDown = torrents.first?.status.downloadRate ?? 0
             totalUp = torrents.first?.status.uploadRate ?? 0
             return
         }
-        let active = model.torrents.filter { model.transferring.contains($0.id) }
+        let active = model.torrents.filter { model.transferring.contains($0.id) }.map { model.mapStatuses[$0.id] ?? $0 }
         let ring = slots.torrents(members: active.map { (key: $0.id, weight: $0.downloadRate + $0.uploadRate) }, now: now)
         let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
         torrents = ring.slots.compactMap { s in byID[s.key].map { node($0, slot: s.slot, model.mapPeers[$0.id] ?? [], includeIdle: false) } }
         ringCapacity = ring.capacity
         hiddenTorrents = active.count - torrents.count
-        totalDown = model.totalDownloadRate
-        totalUp = model.totalUploadRate
+        let fresh = model.mapStatuses.values
+        totalDown = fresh.isEmpty ? model.totalDownloadRate : fresh.reduce(0) { $0 + $1.downloadRate }
+        totalUp = fresh.isEmpty ? model.totalUploadRate : fresh.reduce(0) { $0 + $1.uploadRate }
     }
 
     func torrent(_ key: String) -> Torrent? { torrents.first { $0.id == key } }
@@ -272,10 +284,16 @@ final class SwarmSlots {
 final class SwarmMotion {
     private(set) var positions: [String: CGPoint] = [:]
     private var last: Date?
+    private var dt: Double = 0
+    /// Per line: the rate shown (eased toward the latest sample) and how far its dashes have travelled.
+    private var flows: [String: (rate: Double, phase: CGFloat)] = [:]
+    private var touched: Set<String> = []
 
     func step(to targets: [String: CGPoint], parents: [String: String], now: Date) -> [String: CGPoint] {
-        let dt = min(0.1, max(0, last.map { now.timeIntervalSince($0) } ?? 0))
+        dt = min(0.1, max(0, last.map { now.timeIntervalSince($0) } ?? 0))
         last = now
+        flows = flows.filter { touched.contains($0.key) }  // lines that weren't drawn last frame are gone
+        touched.removeAll(keepingCapacity: true)
         let k = CGFloat(1 - exp(-dt * 5))
         var next: [String: CGPoint] = [:]
         for (key, target) in targets {
@@ -284,6 +302,17 @@ final class SwarmMotion {
         }
         positions = next
         return next
+    }
+
+    /// The eased rate and dash phase for a line this frame. The phase advances by the current speed instead of
+    /// being time × speed, which jumped whenever a new rate arrived.
+    func flow(_ key: String, rate: Int, animate: Bool) -> (rate: Int, phase: CGFloat) {
+        touched.insert(key)
+        var f = flows[key] ?? (Double(rate), 0)
+        f.rate += (Double(rate) - f.rate) * (1 - exp(-dt * 4))
+        if animate { f.phase += CGFloat(dt) * SwarmLayout.flowSpeed(forRate: Int(f.rate)) }
+        flows[key] = f
+        return (Int(f.rate), f.phase)
     }
 
     /// The node under `point`: torrents and this Mac first (they're bigger), then the nearest peer.
@@ -299,6 +328,7 @@ final class SwarmMotion {
 
 // MARK: - Drawing
 
+@MainActor
 struct SwarmRenderer {
     static let down = Color.blue
     static let up = Color.green
@@ -308,7 +338,8 @@ struct SwarmRenderer {
     let positions: [String: CGPoint]
     let hovered: String?
     var showCenter = true
-    let time: TimeInterval
+    let motion: SwarmMotion
+    var animate = true
 
     /// Peers per torrent that get a client/speed label: all of them when there's room (one or two torrents),
     /// fewer as torrents share the map, never under 4; 12 in the inspector's single-torrent map.
@@ -330,11 +361,12 @@ struct SwarmRenderer {
             guard let node = positions[t.id] else { continue }
             let torrentFocus = hovered.map { h in h == t.id || h == SwarmLayout.centerKey || t.peers.contains { $0.key == h } } ?? true
             if showCenter {
-                flow(&ctx, from: center, to: node, up: t.status.uploadRate, down: t.status.downloadRate, opacity: torrentFocus ? 1 : 0.15)
+                flow(&ctx, key: t.id, from: center, to: node, up: t.status.uploadRate, down: t.status.downloadRate,
+                     opacity: torrentFocus ? 1 : 0.15)
             }
             for p in t.peers {
                 guard let point = positions[p.key] else { continue }
-                flow(&ctx, from: node, to: point, up: p.isIdle ? 0 : p.info.uploadRate, down: p.isIdle ? 0 : p.info.downloadRate,
+                flow(&ctx, key: p.key, from: node, to: point, up: p.isIdle ? 0 : p.info.uploadRate, down: p.isIdle ? 0 : p.info.downloadRate,
                      opacity: emphasis(p.key, t.id) * (p.isIdle ? 0.6 : 1))
             }
         }
@@ -356,7 +388,7 @@ struct SwarmRenderer {
 
     /// A connection: a faint base line, plus flowing dashes per direction (out = upload, in = download),
     /// side by side when data flows both ways.
-    private func flow(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, up: Int, down: Int, opacity: Double) {
+    private func flow(_ ctx: inout GraphicsContext, key: String, from a: CGPoint, to b: CGPoint, up: Int, down: Int, opacity: Double) {
         var base = Path()
         base.move(to: a)
         base.addLine(to: b)
@@ -372,8 +404,10 @@ struct SwarmRenderer {
             var path = Path()
             path.move(to: start)
             path.addLine(to: end)
-            let width = SwarmLayout.width(forRate: rate)
-            let phase = -CGFloat(time) * SwarmLayout.flowSpeed(forRate: rate)
+            // Eased rate and an accumulated dash phase per line: speed changes never make the dashes jump.
+            let flowState = motion.flow(key + (outward ? ">" : "<"), rate: rate, animate: animate)
+            let width = SwarmLayout.width(forRate: flowState.rate)
+            let phase = -flowState.phase
             ctx.stroke(path, with: .color(color.opacity(0.85 * opacity)),
                        style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [max(3, width * 1.6), 9 + width], dashPhase: phase))
         }

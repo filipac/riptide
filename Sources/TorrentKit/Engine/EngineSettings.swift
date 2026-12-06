@@ -123,7 +123,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
     ///   - downloadsActive: something is downloading right now (enables the prioritize-downloads cap).
     public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int, downloadsActive: Bool = false,
-                                   lanUploadActive: Bool = false) -> [String: String] {
+                                   lanUploadActive: Bool = false, fastStats: Bool = false) -> [String: String] {
         var s: [String: String] = [:]
         func set(_ k: String, _ v: Int) { s[k] = String(v) }
         func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
@@ -163,6 +163,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         set("download_rate_limit", max(0, down) * 1024)
         set("upload_rate_limit", max(0, up) * 1024)
         set("rate_limit_ip_overhead", false)
+        // libtorrent recomputes rates on its internal tick (500 ms default); the Swarm Map's ¼ s refresh needs 250.
+        set("tick_interval", fastStats ? 250 : 500)
 
         // Queue. Torrents the user force-starts are not auto-managed and bypass all of this.
         let unlimited = 100_000

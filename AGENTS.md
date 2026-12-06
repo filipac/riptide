@@ -231,9 +231,11 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   Map tab 8/16/28) and never shrinks while shown, so nothing reshuffles as speeds change (the owner asked for this);
   dashes flow outward green (upload) / inward blue (download), width and speed log-scaled; labels for up to
   28/torrents peers per torrent (min 4, max 14; 12 in the Map tab); local peers get a teal
-  ring; hover shows a card, clicking a torrent opens the inspector. Peers are fetched only while the map is shown
-  (`AppModel.mapPeers`, one fetch per torrent shared with the LAN-upload check); the Map tab uses the inspector's
-  peer list (`InspectorTab.map`), torrent in the middle, idle peers faded. Hooks: `riptide://map`,
+  ring; hover shows a card, clicking a torrent opens the inspector. Data comes from its own timer while a map is
+  visible (`mapAppeared/Disappeared`, `pollMap`: statuses + peers at `mapRefreshInterval`, Refresh menu 2/1/½/¼ s;
+  ¼ s also sets libtorrent `tick_interval` 250 ms, which is when rates are recomputed). Drawing is 60 fps; each line
+  keeps an eased rate and an accumulated dash phase in `SwarmMotion.flow` (phase = time × speed jumped whenever a
+  rate changed). ~20–25 % of a core with the map open at ¼ s; the Map tab shows the torrent in the middle, idle peers faded. Hooks: `riptide://map`,
   `riptide://map/<id|busiest>`. Peer rates are payload rates (bridge `payload_down/up_speed`).
 - **Main window**: the inspector starts hidden (`showInspector = false`); toolbar actions are separate
   `ToolbarItemGroup`s (a `Divider` in a toolbar renders as an empty slot on the glass toolbar).

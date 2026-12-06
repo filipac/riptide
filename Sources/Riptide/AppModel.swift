@@ -361,7 +361,8 @@ final class AppModel {
         // Priority upload outranks prioritize-downloads: the others are capped per torrent instead.
         return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit,
                                            downloadsActive: downloadPriorityActive && !uploadPriorityActive,
-                                           lanUploadActive: lanUploadActive)
+                                           lanUploadActive: lanUploadActive,
+                                           fastStats: mapViews > 0 && mapRefreshInterval < 0.5)
     }
 
     private func settingsDidChange(from old: EngineSettings) {
@@ -464,12 +465,6 @@ final class AppModel {
         let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
         let watchLAN = settings.lanUploadFirst
         let own = ownAddresses
-        // Peers for the Swarm Map, only while it's shown: the busiest active torrents.
-        let mapIDs: [String] = sidebarSelection == .swarmMap
-            ? torrents.filter { transferring.contains($0.id) }
-                .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
-                .prefix(SwarmMapView.maxTorrents).map(\.id)
-            : []
         engineQueue.async {
             if wantStats { session.requestStats() }
             let statuses = session.statuses()
@@ -489,14 +484,12 @@ final class AppModel {
             // One peer fetch per torrent serves both the LAN check (uploading torrents) and the map.
             var peers: [String: [PeerInfo]] = [:]
             let uploading = watchLAN ? statuses.filter { $0.uploadRate > 0 }.map(\.id) : []
-            for id in Set(uploading + mapIDs) { peers[id] = session.peers(id) }
+            for id in uploading { peers[id] = session.peers(id) }
             let lanUploads = Set(uploading.filter { id in
                 peers[id, default: []].contains { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }
             })
-            let mapPeers = peers.filter { mapIDs.contains($0.key) }
             Task { @MainActor in
                 AppModel.shared.apply(statuses: statuses, events: events, details: details, lanUploads: lanUploads)
-                AppModel.shared.mapPeers = mapPeers
             }
         }
     }
@@ -753,8 +746,80 @@ final class AppModel {
 
     /// Caps uploads while a download is actually moving data (or did in the last 30 s), so a stalled
     /// download doesn't hold the cap forever.
-    /// Peers of the torrents on the Swarm Map (empty unless it's shown).
-    var mapPeers: [String: [PeerInfo]] = [:]
+    // MARK: Swarm Map polling
+
+    /// Peers and fresh statuses for the Swarm Map, polled at `mapRefreshInterval` while a map is visible
+    /// (its own timer, so the rest of the app keeps its 1 s tick).
+    private(set) var mapPeers: [String: [PeerInfo]] = [:]
+    private(set) var mapStatuses: [String: TorrentStatus] = [:]
+    static let mapRefreshKey = "mapRefresh"
+    private(set) var mapRefreshInterval: TimeInterval = {
+        let saved = UserDefaults.standard.double(forKey: AppModel.mapRefreshKey)
+        return saved > 0 ? saved : 1
+    }()
+    @ObservationIgnored private var mapViews = 0
+    @ObservationIgnored private var mapFocus: Set<String> = []
+    @ObservationIgnored private var mapTimer: Timer?
+    @ObservationIgnored private var mapPollInFlight = false
+
+    /// A map appeared (`focus`: the inspector's Map tab for that torrent) or disappeared.
+    func mapAppeared(focus: String?) {
+        mapViews += 1
+        if let focus { mapFocus.insert(focus) }
+        restartMapTimer(reapply: mapViews == 1)
+    }
+
+    func mapDisappeared(focus: String?) {
+        mapViews = max(0, mapViews - 1)
+        if let focus { mapFocus.remove(focus) }
+        restartMapTimer(reapply: mapViews == 0)
+    }
+
+    func setMapRefresh(_ interval: TimeInterval) {
+        guard interval != mapRefreshInterval else { return }
+        let wasFast = mapRefreshInterval < 0.5
+        mapRefreshInterval = interval
+        UserDefaults.standard.set(interval, forKey: Self.mapRefreshKey)
+        restartMapTimer(reapply: wasFast != (interval < 0.5))
+    }
+
+    private func restartMapTimer(reapply: Bool) {
+        mapTimer?.invalidate()
+        mapTimer = nil
+        if reapply { try? session?.apply(settings: libtorrentSettings()) }  // libtorrent's tick for ¼ s
+        guard mapViews > 0 else {
+            mapPeers = [:]
+            mapStatuses = [:]
+            return
+        }
+        pollMap()
+        mapTimer = Timer.scheduledTimer(withTimeInterval: mapRefreshInterval, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.pollMap() }
+        }
+    }
+
+    private func pollMap() {
+        guard let session, !mapPollInFlight else { return }
+        mapPollInFlight = true
+        let focus = mapFocus
+        let overview = sidebarSelection == .swarmMap
+        let busiest = torrents.filter { transferring.contains($0.id) }
+            .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
+            .prefix(SwarmMapView.maxTorrents + 4).map(\.id)
+        let ids = Set(focus).union(overview ? busiest : [])
+        engineQueue.async {
+            let statuses = session.statuses()
+            var peers: [String: [PeerInfo]] = [:]
+            for id in ids { peers[id] = session.peers(id) }
+            Task { @MainActor in
+                let model = AppModel.shared
+                model.mapPollInFlight = false
+                guard model.mapViews > 0 else { return }
+                model.mapPeers = peers
+                model.mapStatuses = Dictionary(statuses.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            }
+        }
+    }
     /// Torrents uploading to a computer on the local network (last tick).
     private(set) var lanUploads: Set<String> = []
     /// Internet uploads are capped because something uploads on the LAN (held 30 s like the other modes).
