@@ -359,13 +359,27 @@ final class AppModel {
         log("Listen addresses changed: \(appliedListen) → \(listen)")
         try? session.apply(settings: libtorrentSettings())
         listenFailures.removeAll()
+        // A new prefix or link usually means the router restarted and forgot its mappings; libtorrent only
+        // remaps sockets it re-created, so reopen all of them to ask again for every address.
+        remapPorts(reason: "network changed")
+    }
+
+    /// When the router mappings were last (re)requested; the monitor retries if nothing came back.
+    private(set) var mappingRequestedAt = Date()
+
+    /// Reopens listen sockets, which makes libtorrent request UPnP / NAT-PMP mappings again.
+    func remapPorts(reason: String) {
         mapping = MappingStatus(enabled: settings.portMappingEnabled)
+        mappingRequestedAt = Date()
+        session?.reopenSockets()
+        log("Requesting router port mappings again (\(reason))")
     }
 
     /// Retry binding the peer port (e.g. after another app released it).
     func retryListening() {
         listenFailures = []
         mapping = MappingStatus(enabled: settings.portMappingEnabled)
+        mappingRequestedAt = Date()
         session?.reopenSockets()
         log("Reopening listen sockets on port \(settings.peerPort)")
         connectivity.schedule(.portChange, after: 3)

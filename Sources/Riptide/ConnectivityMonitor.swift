@@ -31,6 +31,7 @@ final class ConnectivityMonitor {
     @ObservationIgnored private var store: JSONStore<ConnectivityMemory>?
     @ObservationIgnored private var addressWatcher: SCDynamicStore?
     @ObservationIgnored private var lastAddressSignature = ""
+    @ObservationIgnored private var lastRemapRetry = Date.distantPast
 
     init() {
         memory = ConnectivityMemory()
@@ -152,6 +153,15 @@ final class ConnectivityMonitor {
         // Endpoints to test.
         var endpoints: [EndpointCheck] = []
         let mapping = model.mapping
+        // Router restarted without our addresses changing (or a request got lost): nothing came back for
+        // a while, so ask again — at most every 10 minutes.
+        if settings.portMappingEnabled, let v4 = snap.ipv4(on: iface), mapping.state(for: v4.address) == .requesting,
+           Date().timeIntervalSince(model.mappingRequestedAt) > 120,
+           Date().timeIntervalSince(lastRemapRetry) > 600 {
+            lastRemapRetry = Date()
+            model.remapPorts(reason: "no answer from the router for 2 minutes")
+            schedule(.mappingChanged, after: 10)
+        }
         if let v4 = snap.ipv4(on: iface) {
             endpoints.append(EndpointCheck(
                 kind: .ipv4, interface: iface, localAddress: v4.address, localPort: port,
