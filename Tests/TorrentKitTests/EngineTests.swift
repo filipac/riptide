@@ -139,6 +139,92 @@ struct EngineTests {
         #expect(progress < 0.5, "a 16 KB/s per-torrent cap should hold a loopback peer back (progress \(progress))")
     }
 
+    /// The LAN-copy bug: the sender restarted (several times) mid-download, the receiver's reconnects failed until
+    /// libtorrent gave up on it (max_failcount), and with no tracker/DHT/PEX nothing brought it back. Re-adding the
+    /// peer (Add Peer…, or Riptide's retry of remembered peers) must connect it again.
+    @Test func reAddedPeerRecoversAfterTheSenderRestarted() throws {
+        let root = try makeTempDir("gave-up")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        func startSeeder(_ name: String, port: Int, limited: Bool) throws -> TorrentSession {
+            var settings = loopbackSettings()
+            settings["listen_interfaces"] = "127.0.0.1:\(port)"
+            let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent(name), settings: settings)
+            var req = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+            req.seedModeIfComplete = true
+            req.startMode = .forced
+            let id = try seeder.add(req).id
+            if limited { seeder.setLimits(id, downloadBps: 0, uploadBps: 32 * 1024) }
+            return seeder
+        }
+        // A free port to reuse for the restarted sender.
+        let probe = try TorrentSession(stateDirectory: root.appendingPathComponent("probe"), settings: loopbackSettings())
+        #expect(waitUntil(timeout: 10) { probe.listenPort > 0 })
+        let port = probe.listenPort
+        probe.close()
+
+        var leecherSettings = loopbackSettings()
+        leecherSettings["max_failcount"] = "1"
+        leecherSettings["min_reconnect_time"] = "1"
+        let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"), settings: leecherSettings)
+        defer { leecher.close() }
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.appendingPathComponent("downloads").path)
+        leechReq.startMode = .forced
+        let id = try leecher.add(leechReq).id
+        func progress() -> Double { _ = leecher.pollEvents(); return leecher.statuses().first?.progress ?? 0 }
+
+        // 1. Downloading from the (throttled) sender.
+        let first = try startSeeder("seeder-1", port: port, limited: true)
+        #expect(waitUntil(timeout: 10) { first.listenPort == port })
+        leecher.connectPeer(id, ip: "127.0.0.1", port: port)
+        #expect(waitUntil(timeout: 15) { _ = first.pollEvents(); return progress() > 0 }, "transfer starts")
+        // 2. The sender goes away; the leecher's reconnects fail until it gives up.
+        first.close()
+        _ = waitUntil(timeout: 4) { _ = progress(); return false }
+        // 3. The sender is back on the same port; re-adding the peer (what Riptide's retry does) reconnects it.
+        let second = try startSeeder("seeder-2", port: port, limited: false)
+        defer { second.close() }
+        #expect(waitUntil(timeout: 10) { second.listenPort == port })
+        leecher.connectPeer(id, ip: "127.0.0.1", port: port)
+        let done = waitUntil(timeout: 20) { _ = second.pollEvents(); return leecher.statuses().first?.isSeeding == true }
+        #expect(done, "the re-added peer should connect: \(String(describing: leecher.statuses().first))")
+    }
+
+    /// Downloading from a peer added by hand (no tracker): pause, delete the file, verify local data, resume.
+    /// The download must pick up again by itself (on the owner's laptop it sat at 0 % until an app restart).
+    @Test func deletedFileAndRecheckResumesTheDownload() throws {
+        let root = try makeTempDir("recheck")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"), settings: loopbackSettings())
+        let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"), settings: loopbackSettings())
+        defer { seeder.close(); leecher.close() }
+        var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+        seedReq.seedModeIfComplete = true
+        seedReq.startMode = .forced
+        let seeded = try seeder.add(seedReq)
+        seeder.setLimits(seeded.id, downloadBps: 0, uploadBps: 64 * 1024)
+        let downloads = root.appendingPathComponent("downloads")
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: downloads.path)
+        leechReq.startMode = .queued
+        let id = try leecher.add(leechReq).id
+        #expect(waitUntil(timeout: 10) { seeder.listenPort > 0 && leecher.listenPort > 0 })
+        leecher.connectPeer(id, ip: "127.0.0.1", port: seeder.listenPort)
+        func status() -> TorrentStatus? { _ = seeder.pollEvents(); _ = leecher.pollEvents(); return leecher.statuses().first }
+        #expect(waitUntil(timeout: 15) { (status()?.progress ?? 0) > 0.05 }, "transfer starts")
+
+        // What happened on the laptop: pause, delete the file, verify local data, resume.
+        leecher.pause(id)
+        _ = waitUntil(timeout: 2) { _ = status(); return false }
+        try FileManager.default.removeItem(at: downloads)
+        leecher.recheck(id)
+        _ = waitUntil(timeout: 3) { _ = status(); return false }
+        leecher.resume(id, force: false)
+        seeder.setLimits(seeded.id, downloadBps: 0, uploadBps: 0)
+        let done = waitUntil(timeout: 30) { status()?.isSeeding == true }
+        #expect(done, "after the recheck the download should continue: \(String(describing: status()))")
+    }
+
     @Test func resumeDataSurvivesRestartAndRemoveDeletesIt() throws {
         let root = try makeTempDir("resume")
         defer { try? FileManager.default.removeItem(at: root) }

@@ -597,7 +597,10 @@ bool rt_torrent_connect_peer(rt_session *s, const char *id, const char *ip, int 
     lt::error_code ec;
     auto const addr = lt::make_address(ip, ec);
     if (ec) return false;
-    h.connect_peer(lt::tcp::endpoint(addr, static_cast<std::uint16_t>(port)));
+    // Submitted as a tracker-sourced peer: libtorrent gives up on a peer after max_failcount failed connects
+    // and only lowers that count when a tracker reports the peer again, so a manual re-add (or Riptide's retry)
+    // of a peer that was down for a while would otherwise never connect again.
+    h.connect_peer(lt::tcp::endpoint(addr, static_cast<std::uint16_t>(port)), lt::peer_info::tracker);
     return true;
 }
 

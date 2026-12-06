@@ -36,11 +36,13 @@ public struct TorrentMeta: Codable, Hashable, Sendable {
     public var noSeeding = false
     /// "Priority upload": while this torrent uploads, the others share a small upload budget (`UploadPriority`).
     public var priorityUpload = false
+    /// Peers added by hand or with Send to ("ip:port"), retried until the download completes.
+    public var manualPeers: [String] = []
 
     public init(groupID: UUID? = nil) { self.groupID = groupID }
 
     private enum CodingKeys: String, CodingKey {
-        case groupID, ratioMode, ratioLimit, idleMode, idleMinutes, stoppedBySeedLimit, noSeeding, priorityUpload
+        case groupID, ratioMode, ratioLimit, idleMode, idleMinutes, stoppedBySeedLimit, noSeeding, priorityUpload, manualPeers
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,6 +54,7 @@ public struct TorrentMeta: Codable, Hashable, Sendable {
         stoppedBySeedLimit = (try? c.decodeIfPresent(Bool.self, forKey: .stoppedBySeedLimit)) ?? false
         noSeeding = (try? c.decodeIfPresent(Bool.self, forKey: .noSeeding)) ?? false
         priorityUpload = (try? c.decodeIfPresent(Bool.self, forKey: .priorityUpload)) ?? false
+        manualPeers = (try? c.decodeIfPresent([String].self, forKey: .manualPeers)) ?? []
     }
 }
 

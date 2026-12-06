@@ -525,6 +525,7 @@ final class AppModel {
         updateDownloadPriority()
         updateUploadPriority()
         updateLANUpload(lanUploads)
+        retryManualPeers()
         self.details = details
         for event in events {
             // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
@@ -853,7 +854,46 @@ final class AppModel {
                 for ip in ips where session?.connectPeer(id, ip: ip, port: address.port) == true { any = true }
                 if any { connected += 1 }
             }
+            rememberPeers(ips.map { PeerAddress.format(ip: $0, port: address.port) }, for: ids)
             log("Added peer \(address.host) (\(ips.joined(separator: ", ")), port \(String(address.port))) to \(connected) torrent(s)")
+        }
+    }
+
+    /// Peers added by hand or with Send to are kept with the torrent and retried while it's unfinished, running
+    /// and has no peers. Without a tracker, DHT or peer exchange (private torrents, LAN copies) nothing else would
+    /// find them again once libtorrent gave up on them, e.g. after the sender restarted a few times.
+    func rememberPeers(_ peers: [String], for ids: Set<String>) {
+        guard !peers.isEmpty else { return }
+        var lib = library
+        for id in ids {
+            var meta = lib.torrents[id, default: TorrentMeta()]
+            for p in peers where !meta.manualPeers.contains(p) { meta.manualPeers.append(p) }
+            meta.manualPeers = Array(meta.manualPeers.suffix(8))
+            lib.torrents[id] = meta
+        }
+        if lib != library { library = lib }
+    }
+
+    @ObservationIgnored private var lastManualPeerRetry = Date.distantPast
+
+    private func retryManualPeers() {
+        let now = Date()
+        guard now.timeIntervalSince(lastManualPeerRetry) >= 20, let session else { return }
+        lastManualPeerRetry = now
+        var finished: [String] = []
+        for t in torrents {
+            guard let peers = library.torrents[t.id]?.manualPeers, !peers.isEmpty else { continue }
+            if t.hasMetadata && t.remaining == 0 { finished.append(t.id); continue }
+            guard !t.isPaused, t.connectedPeers == 0 else { continue }
+            for text in peers {
+                if let p = PeerAddress(text, defaultPort: settings.peerPort), p.isIP { session.connectPeer(t.id, ip: p.host, port: p.port) }
+            }
+        }
+        // Done downloading: the remembered peers have served their purpose.
+        if !finished.isEmpty {
+            var lib = library
+            for id in finished { lib.torrents[id]?.manualPeers = [] }
+            library = lib
         }
     }
 

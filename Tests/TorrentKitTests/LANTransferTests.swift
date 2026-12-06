@@ -34,6 +34,12 @@ import Testing
         #expect(parts("") == nil)
     }
 
+    @Test func formatsAddresses() {
+        #expect(PeerAddress.format(ip: "192.168.1.133", port: 15927) == "192.168.1.133:15927")
+        #expect(PeerAddress.format(ip: "2a02::1", port: 6881) == "[2a02::1]:6881")
+        #expect(PeerAddress(PeerAddress.format(ip: "2a02::1", port: 6881), defaultPort: 1)?.host == "2a02::1")
+    }
+
     @Test func resolvesLocalhost() async {
         let addresses = await PeerAddress("localhost", defaultPort: 1)!.resolve()
         #expect(addresses.contains("127.0.0.1") || addresses.contains("::1"))

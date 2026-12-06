@@ -81,6 +81,7 @@ final class LocalSharing: AppFeature {
             if hint.expires < now { hints[id] = nil; continue }
             guard let t = running[id], !t.isPaused else { continue }
             for p in hint.peers { model.session?.connectPeer(id, ip: p.host, port: p.port) }
+            model.rememberPeers(hint.peers.map { PeerAddress.format(ip: $0.host, port: $0.port) }, for: [id])
             model.log("Connecting \(t.name) to \(hint.from) (\(hint.peers.map(\.host).joined(separator: ", ")))")
             hints[id] = nil
         }

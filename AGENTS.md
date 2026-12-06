@@ -139,6 +139,13 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   The global limit never reaches local peers, so only internet peers slow down. Engine tests prove both halves:
   `globalUploadLimitDoesNotReachLocalPeers`, `perTorrentUploadLimitReachesLocalPeers`. (Setting the deprecated
   `ignore_limits_on_local_network` to false crashed libtorrent in a test; don't.)
+- **Remembered peers** (`TorrentMeta.manualPeers`, `AppModel.rememberPeers` / `retryManualPeers`): peers from Add Peer…
+  and Send to are kept with the torrent and re-added every 20 s while it's unfinished, running and has no peers;
+  cleared when it completes. Reason: libtorrent gives up on a peer after `max_failcount` (3) failed connects (with
+  growing back-off) and, without tracker/DHT/PEX, nothing else finds it again; the owner's LAN copy sat at 0 %
+  after the sender restarted several times. The bridge submits manual peers as `peer_info::tracker`, the only
+  source that lowers a peer's failcount when re-added. Engine tests `reAddedPeerRecoversAfterTheSenderRestarted`
+  and `deletedFileAndRecheckResumesTheDownload` (pause, delete, verify, resume) take ~15–20 s each.
 - **Add Peer…** (context menu, inspector Peers tab; `PeerAddress`, `AppModel.addPeer`): IP, [IPv6] or host name
   (resolved with getaddrinfo), port defaults to ours. Private torrents never use LSD/DHT/PEX, so this is how they
   reach another computer on the LAN; libtorrent accepts manual peers for private torrents.

@@ -30,6 +30,11 @@ public struct PeerAddress: Equatable, Sendable {
 
     public var isIP: Bool { Self.isIP(host) }
 
+    /// "ip:port", with brackets for IPv6.
+    public static func format(ip: String, port: Int) -> String {
+        (ip.contains(":") ? "[\(ip)]" : ip) + ":" + String(port)
+    }
+
     /// The host's addresses (IPv4 first: LAN peers are most likely reachable there); the host itself if it's an IP.
     public func resolve() async -> [String] {
         if isIP { return [host] }
