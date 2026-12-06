@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
 
 /// Reads a Transmission (macOS app) data folder and preferences, read-only, and
@@ -8,8 +10,12 @@ public enum TransmissionImporter {
     public static let bundleID = "org.m0k.transmission"
 
     public static var defaultDirectory: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Transmission", isDirectory: true)
+        #else
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/Transmission")  // never exists
+        #endif
     }
 
     public struct Group: Sendable, Hashable {
@@ -236,6 +242,7 @@ public enum TransmissionImporter {
 
     /// Decodes Transmission's `GroupDicts` (an NSKeyedArchiver array of dictionaries).
     static func decodeGroups(_ data: Data) throws -> [Group] {
+        #if os(macOS)
         let classes: [AnyClass] = [NSArray.self, NSMutableArray.self, NSDictionary.self, NSMutableDictionary.self,
                                    NSString.self, NSNumber.self, NSColor.self, NSPredicate.self, NSData.self]
         guard let array = try NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data) as? [[String: Any]] else {
@@ -248,14 +255,19 @@ public enum TransmissionImporter {
             return Group(index: index, name: dict["Name"] as? String ?? "Group \(index + 1)", colorHex: color,
                          downloadPath: usesCustom ? dict["CustomDownloadLocation"] as? String : nil)
         }
+        #else
+        throw EngineError.message("Transmission's groups can only be read on macOS")  // no Transmission on iPad
+        #endif
     }
 
+    #if os(macOS)
     static func hex(_ color: NSColor) -> String? {
         guard let c = color.usingColorSpace(.sRGB) else { return nil }
         let r = Int((c.redComponent * 255).rounded()), g = Int((c.greenComponent * 255).rounded()),
             b = Int((c.blueComponent * 255).rounded())
         return String(format: "#%02X%02X%02X", r, g, b)
     }
+    #endif
 
     // MARK: Applying
 

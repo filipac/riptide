@@ -36,8 +36,16 @@ public enum PerformanceProfile: String, Codable, CaseIterable, Sendable {
 /// settings files keep working when fields are added.
 public struct EngineSettings: Codable, Equatable, Sendable {
     // Transfers
-    public var defaultSavePath: String = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Downloads").path
+    public var defaultSavePath: String = EngineSettings.platformDownloads
+
+    /// ~/Downloads on the Mac; the app's Documents folder on iPad (shown in the Files app).
+    public static var platformDownloads: String {
+        #if os(macOS)
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path
+        #else
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
+        #endif
+    }
     public var startWhenAdded = true
     /// Sidebar "Recently Downloaded": torrents finished within this many hours.
     public var recentDownloadsHours = 24

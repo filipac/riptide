@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
 
 /// A socket bound to the peer port, as reported by lsof.
@@ -32,6 +34,7 @@ public struct PortHolder: Codable, Hashable, Sendable {
 public enum PortOwnership {
     /// Every TCP listener and UDP socket bound to `port`, across processes this user can see.
     public static func listeners(port: Int) -> [SocketListener] {
+        #if os(macOS)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         // +c0: full command names; -F: machine-readable fields.
@@ -43,6 +46,9 @@ public enum PortOwnership {
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return parse(lsof: String(decoding: data, as: UTF8.self), port: port)
+        #else
+        return []  // iPadOS: no lsof, and apps can't see each other's sockets
+        #endif
     }
 
     /// Parses `lsof -F pcPnTt` output. TCP sockets count only while LISTENing; connected
@@ -100,7 +106,9 @@ public enum PortOwnership {
 
     /// A friendly app name for a pid ("qBittorrent" rather than "qbittorrent").
     public static func appName(pid: Int32, fallback: String) -> String {
+        #if os(macOS)
         if let app = NSRunningApplication(processIdentifier: pid_t(pid)), let name = app.localizedName { return name }
+        #endif
         return fallback
     }
 

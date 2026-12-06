@@ -6,7 +6,11 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+// IPv6 address flags (temporary, deprecated…) come from a macOS-only ioctl; iPadOS reports none.
 #include <netinet6/in6_var.h>
+#endif
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -63,6 +67,7 @@ void rt_enumerate_addresses(void *ctx, rt_if_cb cb) {
             inet_ntop(AF_INET6, &display, buf, sizeof buf);
             prefix = ifa->ifa_netmask ? mask_bits(ifa->ifa_netmask, AF_INET6) : 128;
 
+#if TARGET_OS_OSX
             if (s6 >= 0) {
                 struct in6_ifreq ifr;
                 memset(&ifr, 0, sizeof ifr);
@@ -81,6 +86,7 @@ void rt_enumerate_addresses(void *ctx, rt_if_cb cb) {
                     if (f & IN6_IFF_OPTIMISTIC) flags |= RT_ADDR_OPTIMISTIC;
                 }
             }
+#endif
         }
 
         rt_if_address a;

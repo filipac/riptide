@@ -147,24 +147,38 @@ public enum NetworkInspector {
 
     /// The interface carrying the default route (IPv4 first, then IPv6).
     public static func primaryInterface() -> String? {
+        #if os(macOS)
         guard let store = SCDynamicStoreCreate(nil, "Riptide" as CFString, nil, nil) else { return nil }
         for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
             if let dict = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
                let iface = dict["PrimaryInterface"] as? String { return iface }
         }
         return nil
+        #else
+        // iPadOS has no configd access: Wi-Fi (en0) when it has an address, else another Ethernet-style link.
+        // Cellular (pdp_ip*) is never chosen.
+        let usable = Set(addresses().filter { $0.isUsableIPv4 || $0.isGlobalIPv6 }.map(\.interface))
+        return ["en0", "en1", "en2", "en3"].first { usable.contains($0) }
+        #endif
     }
 
     /// The IPv4 default gateway (the router), from configd.
     public static func defaultGateway() -> String? {
+        #if !os(macOS)
+        return nil  // only used for the Mac's router integration
+        #else
         guard let store = SCDynamicStoreCreate(nil, "Riptide" as CFString, nil, nil),
               let dict = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
         else { return nil }
         return dict["Router"] as? String
+        #endif
     }
 
     /// "en8" -> "USB 10/100/1G/2.5G LAN", "en0" -> "Wi-Fi".
     public static func displayNames() -> [String: String] {
+        #if !os(macOS)
+        return ["en0": "Wi-Fi"]
+        #else
         guard let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return [:] }
         var out: [String: String] = [:]
         for i in all {
@@ -173,6 +187,7 @@ public enum NetworkInspector {
             out[bsd] = name
         }
         return out
+        #endif
     }
 
     public static func snapshot() -> NetworkSnapshot {

@@ -248,6 +248,7 @@ public enum RouterSSH {
                            timeout: TimeInterval = 40) async throws -> String {
         guard validHost(host) else { throw Failure(message: "Invalid router address") }
         guard validUser(user) else { throw Failure(message: "Invalid user name") }
+        #if os(macOS)
         return try await Task.detached(priority: .userInitiated) { () throws -> String in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -271,5 +272,8 @@ public enum RouterSSH {
             }
             return text
         }.value
+        #else
+        throw Failure(message: "Router changes over SSH need the Mac app")
+        #endif
     }
 }
