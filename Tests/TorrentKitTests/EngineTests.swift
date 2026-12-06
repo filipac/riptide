@@ -90,6 +90,8 @@ struct EngineTests {
         let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"), settings: seederSettings)
         let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"), settings: loopbackSettings())
         defer { seeder.close(); leecher.close() }
+        // The app replaces libtorrent's peer class filter with defaults + its own subnets: loopback must stay local.
+        #expect(seeder.setLocalNetworks([("85.1.2.0", "85.1.2.255"), ("2a02:2f08:8903:5c01::", "2a02:2f08:8903:5c01:ffff:ffff:ffff:ffff")]) == 2)
 
         var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
         seedReq.seedModeIfComplete = true

@@ -282,6 +282,18 @@ public final class TorrentSession: @unchecked Sendable {
         }
     }
 
+    /// Address ranges to treat as the local network (see `LocalNetwork.subnetRanges`), besides libtorrent's
+    /// private / link-local / loopback defaults.
+    @discardableResult
+    public func setLocalNetworks(_ ranges: [(first: String, last: String)]) -> Int {
+        guard !ranges.isEmpty else { return Int(rt_session_set_local_networks(handle, nil, nil, 0)) }
+        return withCStringArray(ranges.map { Optional($0.first) }) { firsts in
+            withCStringArray(ranges.map { Optional($0.last) }) { lasts in
+                Int(rt_session_set_local_networks(handle, firsts, lasts, Int32(ranges.count)))
+            }
+        }
+    }
+
     // MARK: .torrent files
 
     public static func readTorrentInfo(_ url: URL) throws -> TorrentFileInfo {

@@ -320,6 +320,7 @@ final class AppModel {
             let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
                                        settings: libtorrentSettings())
             session = s
+            updateLocalNetworks()
             allTime.beginSession()
             saveStats()
             let restored = s.restoreSavedTorrents()
@@ -404,6 +405,7 @@ final class AppModel {
     /// Wi-Fi rejoin, default route moving to another interface).
     func networkChanged(_ snapshot: NetworkSnapshot) {
         lastSnapshot = snapshot
+        updateLocalNetworks()
         let listen = settings.listenInterfaces(snapshot: snapshot)
         guard listen != appliedListen, let session else { return }
         log("Listen addresses changed: \(appliedListen) → \(listen)")
@@ -412,6 +414,21 @@ final class AppModel {
         // A new prefix or link usually means the router restarted and forgot its mappings; libtorrent only
         // remaps sockets it re-created, so reopen all of them to ask again for every address.
         remapPorts(reason: "network changed")
+    }
+
+    /// Our own subnets (e.g. the ISP's IPv6 /64 every device at home shares) join libtorrent's local peer class,
+    /// so a computer on the LAN reached over a public address isn't rate limited or counted as an internet peer.
+    @ObservationIgnored private var appliedLocalRanges: [String] = []
+    @ObservationIgnored private(set) var ownAddresses: [InterfaceAddress] = []
+
+    private func updateLocalNetworks() {
+        ownAddresses = lastSnapshot.addresses
+        let ranges = LocalNetwork.subnetRanges(lastSnapshot.addresses)
+        let key = ranges.map { "\($0.first)-\($0.last)" }
+        guard key != appliedLocalRanges, let session else { return }
+        appliedLocalRanges = key
+        session.setLocalNetworks(ranges)
+        if !key.isEmpty { log("Local network also includes \(key.joined(separator: ", "))") }
     }
 
     /// When the router mappings were last (re)requested; the monitor retries if nothing came back.
@@ -444,6 +461,7 @@ final class AppModel {
         let tab = inspectorTab
         let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
         let watchLAN = settings.lanUploadFirst
+        let own = ownAddresses
         engineQueue.async {
             if wantStats { session.requestStats() }
             let statuses = session.statuses()
@@ -463,7 +481,7 @@ final class AppModel {
             var lanUploads: Set<String> = []
             if watchLAN {
                 for t in statuses where t.uploadRate > 0
-                    && session.peers(t.id).contains(where: { $0.uploadRate > 0 && LocalNetwork.isLocal($0.ip) }) {
+                    && session.peers(t.id).contains(where: { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }) {
                     lanUploads.insert(t.id)
                 }
             }
@@ -798,7 +816,9 @@ final class AppModel {
             if let a = lastSnapshot.ipv4(on: i) { v4.append("\(a.address):\(port)") }
             if settings.ipv6Mode != .disabled, let a = lastSnapshot.stableIPv6(on: i) { v6.append("[\(a.address)]:\(port)") }
         }
-        return v4 + v6
+        // One path per peer: the receiver connected over both and split the copy across them. IPv6 only as a
+        // fallback when there's no IPv4.
+        return v4.isEmpty ? v6 : v4
     }
 
     /// Connects the torrents to a peer typed by hand: the way to reach another computer on the LAN for private

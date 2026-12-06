@@ -1009,6 +1009,41 @@ int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const cha
     return applied;
 }
 
+int rt_session_set_local_networks(rt_session *s, const char *const *firsts, const char *const *lasts, int count) {
+    if (!s) return 0;
+    // libtorrent's default peer class filter (session_impl::init_peer_class_filter): everything in the global
+    // class, private / link-local / loopback in the local class (no global rate limits, extra connections).
+    std::uint32_t const global = 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id);
+    std::uint32_t const local = 1u << static_cast<std::uint32_t>(lt::session::local_peer_class_id);
+    static char const *const defaults[][2] = {
+        {"10.0.0.0", "10.255.255.255"}, {"172.16.0.0", "172.31.255.255"}, {"192.168.0.0", "192.168.255.255"},
+        {"169.254.0.0", "169.254.255.255"}, {"127.0.0.0", "127.255.255.255"},
+        {"fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}, {"fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
+        {"::1", "::1"},
+    };
+    lt::ip_filter filter;
+    filter.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"), global);
+    filter.add_rule(lt::make_address("::"), lt::make_address("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), global);
+    for (auto const &r : defaults) filter.add_rule(lt::make_address(r[0]), lt::make_address(r[1]), local);
+    // Plus the subnets of our own interfaces (e.g. the ISP's global IPv6 /64 the LAN shares).
+    int applied = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!firsts[i] || !lasts[i]) continue;
+        lt::error_code e1, e2;
+        auto a = lt::make_address(firsts[i], e1);
+        auto b = lt::make_address(lasts[i], e2);
+        if (e1 || e2 || a.is_v4() != b.is_v4()) continue;
+        if (b < a) std::swap(a, b);
+        try {
+            filter.add_rule(a, b, local);
+            ++applied;
+        } catch (...) {
+        }
+    }
+    s->ses->set_peer_class_filter(filter);
+    return applied;
+}
+
 bool rt_create_torrent_ex(const rt_create_params *p, void *ctx, rt_progress_cb progress, char *out_id, char *err,
                           size_t err_len) {
     if (!p || !p->source_path || !p->output_path) {

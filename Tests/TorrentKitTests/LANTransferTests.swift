@@ -83,3 +83,23 @@ import Testing
         #expect(!LocalNetwork.isOnLink("8.8.8.8", addresses: own))
     }
 }
+
+@Suite struct SubnetRangeTests {
+    @Test func ownSubnetsBecomeRanges() {
+        let addresses = [
+            InterfaceAddress(interface: "en8", family: .v6, address: "2a02:2f08:8903:5c01:10bb:bd9:f02c:2bf2", prefixLength: 64),
+            InterfaceAddress(interface: "en8", family: .v6, address: "2a02:2f08:8903:5c01:5953:a69a:60d9:ba2e", prefixLength: 64),
+            InterfaceAddress(interface: "en8", family: .v4, address: "192.168.1.133", prefixLength: 24),  // already local
+            InterfaceAddress(interface: "en9", family: .v4, address: "85.1.2.3", prefixLength: 24),
+            InterfaceAddress(interface: "en8", family: .v6, address: "fe80::1", prefixLength: 64),        // already local
+            InterfaceAddress(interface: "utun4", family: .v6, address: "2a01::5", prefixLength: 64, isPointToPoint: true),
+            InterfaceAddress(interface: "lo0", family: .v4, address: "127.0.0.1", prefixLength: 8, isLoopback: true),
+            InterfaceAddress(interface: "en0", family: .v6, address: "2a03::9", prefixLength: 16),           // too wide
+        ]
+        let ranges = LocalNetwork.subnetRanges(addresses).map { "\($0.first) - \($0.last)" }
+        #expect(ranges == [
+            "2a02:2f08:8903:5c01:: - 2a02:2f08:8903:5c01:ffff:ffff:ffff:ffff",
+            "85.1.2.0 - 85.1.2.255",
+        ])
+    }
+}

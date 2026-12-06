@@ -257,6 +257,9 @@ bool rt_torrent_replace_trackers(rt_session *s, const char *id, const char *cons
 /* Session-wide IP filter: blocks every [first, last] range (IPv4 or IPv6 literals) and replaces the
    previous filter. Invalid ranges are skipped; returns how many were applied. count 0 clears it. */
 int rt_session_set_ip_filter(rt_session *s, const char *const *firsts, const char *const *lasts, int count);
+/// Peers in these address ranges join libtorrent's local peer class (never reached by global rate limits),
+/// on top of libtorrent's defaults (private, link-local, loopback). Returns the ranges applied.
+int rt_session_set_local_networks(rt_session *s, const char *const *firsts, const char *const *lasts, int count);
 
 enum { RT_CREATE_HYBRID = 0, RT_CREATE_V1 = 1, RT_CREATE_V2 = 2 };
 typedef struct {

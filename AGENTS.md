@@ -126,7 +126,13 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   per-torrent peer classes) combined with its Web API limit, and the prioritize-downloads global cap is lifted.
   Per-torrent limits persist in resume data, so caps are lifted at shutdown and all torrents are reset to their own
   limits once per launch. LAN peers (RFC 1918, fc00::/7, fe80::/10, loopback) are in libtorrent's unlimited local
-  peer class by default; global IPv6 addresses on the same LAN are not.
+  peer class by default; `AppModel.updateLocalNetworks` adds our own interfaces' public subnets (the ISP's IPv6
+  /64) via `rt_session_set_local_networks` (defaults + extras as a peer class filter) on start and every network
+  change. Before that, a laptop connected over our global IPv6 fell into the global class and the "local network
+  first" cap throttled that path to 500 KB/s; with the fix a copy to a 5 GHz Wi-Fi laptop went from ~34 to ~42
+  MB/s as shown in Riptide. (Measuring with `nettop -L 1` needs real timestamps: each call takes ~2.5 s.)
+  Send to only offers IPv4 addresses when there are any (one path per peer). libtorrent tries µTP first for
+  every outgoing peer (`torrent_peer::supports_utp` defaults to true; no per-peer TCP switch).
 - **Local network first** (`settings.lanUploadFirst`, default on, `lanInternetUploadKBps`): each tick the poller
   fetches peers of uploading torrents only; a local peer (`LocalNetwork.isLocal`) receiving data makes
   `libtorrentSettings(lanUploadActive:)` cap the global upload limit (held 30 s; strictest automatic cap wins).

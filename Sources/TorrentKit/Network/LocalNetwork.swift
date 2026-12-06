@@ -51,3 +51,37 @@ extension LocalNetwork {
         return nil
     }
 }
+
+extension LocalNetwork {
+    /// The subnets of our own LAN interfaces as address ranges: peers there are on our network even when they
+    /// use public addresses (an ISP's IPv6 /64 is shared by every device at home). Skips loopback, tunnels
+    /// (VPNs are point-to-point) and implausibly wide prefixes.
+    public static func subnetRanges(_ addresses: [InterfaceAddress]) -> [(first: String, last: String)] {
+        var seen = Set<String>()
+        var ranges: [(first: String, last: String)] = []
+        for a in addresses where a.isUsable && !a.isLoopback && !a.isPointToPoint {
+            let minimum = a.family == .v4 ? 16 : 48
+            guard a.prefixLength >= minimum, var bytes = bytes(a.address) else { continue }
+            if a.family == .v6 && !a.isGlobalIPv6 { continue }  // link-local / unique-local are already local
+            if a.family == .v4 && isLocal(a.address) { continue }  // already local
+            var last = bytes
+            for i in 0..<bytes.count {
+                let bitsHere = max(0, min(8, a.prefixLength - i * 8))
+                let keep: UInt8 = bitsHere == 0 ? 0 : ~(0xff >> UInt8(bitsHere))
+                bytes[i] &= keep
+                last[i] = bytes[i] | ~keep
+            }
+            guard let first = text(bytes), let end = text(last), seen.insert(first + "-" + end).inserted else { continue }
+            ranges.append((first, end))
+        }
+        return ranges
+    }
+
+    static func text(_ bytes: [UInt8]) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        let family = bytes.count == 4 ? AF_INET : AF_INET6
+        return bytes.withUnsafeBytes { raw in
+            inet_ntop(family, raw.baseAddress, &buffer, socklen_t(buffer.count)) == nil ? nil : String(cString: buffer)
+        }
+    }
+}
