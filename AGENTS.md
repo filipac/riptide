@@ -162,8 +162,10 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   (`LocalNetwork.isOnLink`), caps size/count, saves files under Caches/Riptide/Received, opens the normal Add sheet
   with a note (never adds by itself), and keeps a 1 h peer hint per info-hash: once that torrent is in the list and
   running, it connects to the sender (`tick`). Info.plist has NSLocalNetworkUsageDescription + NSBonjourServices.
-  Verified: `dns-sd -B _riptide._tcp`, a Python sender got `{"received":1}` and the Add sheet showed the note, a
-  `dns-sd -R` fake device appeared in Settings. Not exercised: sending from the menu to a real second Mac.
+  Toolbar: `SendToToolbarButton` (popover of device tiles, AirDrop-style). Verified end to end with the owner's
+  laptop (send → Add sheet there → it connected back and copied over the LAN). `MoveToApplications` offers to move
+  the app into /Applications when run elsewhere (handles App Translocation via SecTranslocateCreateOriginalPathForURL);
+  verified on the laptop: moved, Downloads copy trashed, relaunched from /Applications.
 - **Shown rates**: libtorrent rates are decaying averages; `TorrentStatus.shownRate` reports 0 for paused torrents and
   for downloads with nothing left, so finished torrents don't linger as downloading (list, totals, cap).
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.

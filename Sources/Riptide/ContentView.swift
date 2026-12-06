@@ -121,6 +121,7 @@ struct ContentView: View {
                 .disabled(model.selection.isEmpty)
             Button { confirmRemove = (model.selection, false) } label: { Label("Remove", systemImage: "trash") }
                 .disabled(model.selection.isEmpty)
+            SendToToolbarButton()
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Picker("View", selection: $listMode) {
