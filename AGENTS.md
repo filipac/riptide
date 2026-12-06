@@ -162,7 +162,9 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   (`LocalNetwork.isOnLink`), caps size/count, saves files under Caches/Riptide/Received, opens the normal Add sheet
   with a note (never adds by itself), and keeps a 1 h peer hint per info-hash: once that torrent is in the list and
   running, it connects to the sender (`tick`). Info.plist has NSLocalNetworkUsageDescription + NSBonjourServices.
-  Toolbar: `SendToToolbarButton` (popover of device tiles, AirDrop-style). Verified end to end with the owner's
+  Items carry a .torrent or a magnet link. The Add sheet's "Download on" picker (shown when other Macs are found)
+  sends the opened .torrent files / magnets there instead of adding them (no peer addresses: this Mac has no data).
+  Toolbar: `SendToToolbarButton` (popover of device tiles, AirDrop-style; "Sent" checkmark, no success alert). Verified end to end with the owner's
   laptop (send → Add sheet there → it connected back and copied over the LAN). `MoveToApplications` offers to move
   the app into /Applications when run elsewhere (handles App Translocation via SecTranslocateCreateOriginalPathForURL);
   verified on the laptop: moved, Downloads copy trashed, relaunched from /Applications.

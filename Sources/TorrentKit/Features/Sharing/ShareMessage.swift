@@ -7,9 +7,12 @@ import Foundation
 public struct ShareMessage: Codable, Equatable, Sendable {
     public struct Item: Codable, Equatable, Sendable {
         public var name: String
-        /// The .torrent file (base64 in the JSON).
-        public var torrent: Data
+        /// The .torrent file (base64 in the JSON), or
+        public var torrent: Data?
+        /// a magnet link (e.g. one opened in the Add sheet and sent on instead of added).
+        public var magnet: String?
         public init(name: String, torrent: Data) { self.name = name; self.torrent = torrent }
+        public init(name: String, magnet: String) { self.name = name; self.magnet = magnet }
     }
 
     public static let currentVersion = 1
@@ -52,6 +55,9 @@ public struct ShareMessage: Codable, Equatable, Sendable {
         do { message = try JSONDecoder().decode(ShareMessage.self, from: body) } catch { throw FrameError.invalid("not a share message") }
         guard message.version == currentVersion else { throw FrameError.invalid("version \(message.version)") }
         guard !message.torrents.isEmpty, message.torrents.count <= maxTorrents else { throw FrameError.invalid("\(message.torrents.count) torrents") }
+        guard message.torrents.allSatisfy({ $0.torrent != nil || $0.magnet?.hasPrefix("magnet:") == true }) else {
+            throw FrameError.invalid("an item without a .torrent or magnet link")
+        }
         return message
     }
 

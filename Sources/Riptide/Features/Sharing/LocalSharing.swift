@@ -170,8 +170,12 @@ final class LocalSharing: AppFeature {
         let peers = message.peers.prefix(6).compactMap { PeerAddress($0, defaultPort: model.settings.peerPort) }.filter(\.isIP)
         var urls: [URL] = []
         for (i, item) in message.torrents.enumerated() {
+            if let magnet = item.magnet, magnet.hasPrefix("magnet:"), let url = URL(string: magnet) {
+                urls.append(url)
+                continue
+            }
             let url = dir.appendingPathComponent("\(i)-\(Self.fileName(item.name)).torrent")
-            guard (try? item.torrent.write(to: url)) != nil, let info = try? TorrentSession.readTorrentInfo(url) else { continue }
+            guard let data = item.torrent, (try? data.write(to: url)) != nil, let info = try? TorrentSession.readTorrentInfo(url) else { continue }
             urls.append(url)
             if !peers.isEmpty { hints[info.id] = (peers, message.from, Date().addingTimeInterval(3600)) }
         }
@@ -179,14 +183,17 @@ final class LocalSharing: AppFeature {
         model.log("Received \(urls.count) torrent(s) from \(message.from)")
         DockVisibility.showApp()
         model.openMainWindowAction?()
-        model.open(urls, note: "From \(message.from). Once added, Riptide connects straight to that Mac, so it copies at local network speed.")
+        model.open(urls, note: peers.isEmpty
+            ? "Sent from \(message.from), to download on this Mac."
+            : "From \(message.from). Once added, Riptide connects straight to that Mac, so it copies at local network speed.")
         return urls.count
     }
 
     // MARK: Sending
 
+    /// Torrents in the list: their .torrent files plus this Mac's addresses, so the receiver copies from us.
     func send(_ ids: [String], to device: Device) {
-        guard let model, let session = model.session, sending == nil else { return }
+        guard let model, let session = model.session else { return }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("riptide-send-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -202,11 +209,31 @@ final class LocalSharing: AppFeature {
                 skipped.append("\(name) (\(error.localizedDescription))")
             }
         }
+        deliver(items, peers: model.localPeerAddresses(), skipped: skipped, to: device)
+    }
+
+    /// From the Add sheet ("Download on ▸ another Mac"): .torrent files and magnet links that aren't in this
+    /// Mac's list. No peer addresses: this Mac doesn't have the data, the other one downloads from the swarm.
+    func send(files: [(name: String, url: URL)], magnets: [String], to device: Device) {
+        var items: [ShareMessage.Item] = []
+        var skipped: [String] = []
+        for f in files {
+            if let data = try? Data(contentsOf: f.url) { items.append(.init(name: f.name, torrent: data)) } else { skipped.append(f.name) }
+        }
+        for link in magnets {
+            let name = URLComponents(string: link)?.queryItems?.first { $0.name == "dn" }?.value ?? "Magnet link"
+            items.append(.init(name: name, magnet: link))
+        }
+        deliver(items, peers: [], skipped: skipped, to: device)
+    }
+
+    private func deliver(_ items: [ShareMessage.Item], peers: [String], skipped: [String], to device: Device) {
+        guard let model, sending == nil else { return }
         guard !items.isEmpty else {
             model.errorMessage = "Nothing to send: \(skipped.joined(separator: "; "))."
             return
         }
-        let message = ShareMessage(from: deviceName, instance: instanceID, peers: model.localPeerAddresses(), torrents: items)
+        let message = ShareMessage(from: deviceName, instance: instanceID, peers: peers, torrents: items)
         sending = device.name
         let queue = queue
         Task {

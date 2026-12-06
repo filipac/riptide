@@ -22,4 +22,12 @@ import Testing
         let empty = ShareMessage(from: "x", instance: "y", peers: [], torrents: [])
         #expect(throws: ShareMessage.FrameError.self) { try ShareMessage.decode(JSONEncoder().encode(empty)) }
     }
+
+    @Test func carriesMagnetLinks() throws {
+        let message = ShareMessage(from: "Mac", instance: "i", peers: [],
+                                   torrents: [.init(name: "m", magnet: "magnet:?xt=urn:btih:abc"), .init(name: "t", torrent: Data([1]))])
+        #expect(try ShareMessage.decode(message.framed().dropFirst(4)) == message)
+        let bad = ShareMessage(from: "Mac", instance: "i", peers: [], torrents: [.init(name: "x", magnet: "https://example.com")])
+        #expect(throws: ShareMessage.FrameError.self) { try ShareMessage.decode(JSONEncoder().encode(bad)) }
+    }
 }

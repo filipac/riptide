@@ -19,6 +19,8 @@ struct AddTorrentSheet: View {
     @State private var magnetsPaused = false
     /// "Public torrent": stop when finished, don't seed.
     @State private var publicTorrent = false
+    /// "Download on": nil = this Mac, else another Mac running Riptide to send these to instead.
+    @State private var target: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -48,6 +50,20 @@ struct AddTorrentSheet: View {
                 .lineLimit(2...5)
                 .font(.system(.body, design: .monospaced))
             Form {
+                // Other Macs running Riptide: send these there instead of adding them here.
+                if !model.features.sharing.devices.isEmpty {
+                    Picker("Download on", selection: $target) {
+                        Label("This Mac", systemImage: "desktopcomputer").tag(String?.none)
+                        ForEach(model.features.sharing.devices) { d in
+                            Label(d.name, systemImage: "laptopcomputer").tag(String?.some(d.id))
+                        }
+                    }
+                    if let target {
+                        Text("\(target) shows its own Add sheet to choose the folder and files.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Group {
                 Picker("Group", selection: $group) {
                     Text("No Group").tag(UUID?.none)
                     ForEach(model.library.groups) { g in
@@ -78,12 +94,26 @@ struct AddTorrentSheet: View {
                     Toggle("Add magnet links paused so I can choose files first", isOn: $magnetsPaused)
                         .help("A magnet link's file list arrives with its metadata; pick files in the inspector's Files tab, then start it.")
                 }
+                }
+                .disabled(target != nil)
             }
             .formStyle(.columns)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add") {
+                Button(target.map { "Send to \($0)" } ?? "Add") {
+                    if let target, let device = model.features.sharing.devices.first(where: { $0.id == target }) {
+                        let links = magnetText.split(whereSeparator: \.isNewline)
+                            .map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { $0.hasPrefix("magnet:") }
+                        let files = entries.compactMap { e -> (name: String, url: URL)? in
+                            if case .file(let url) = e.source, e.error == nil { return (e.name, url) }
+                            return nil
+                        }
+                        model.features.sharing.send(files: files, magnets: links, to: device)
+                        dismiss()
+                        return
+                    }
                     let magnets = magnetText.split(whereSeparator: \.isNewline)
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                         .filter { $0.hasPrefix("magnet:") }
