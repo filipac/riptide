@@ -21,6 +21,7 @@ struct InspectorView: View {
                     case .files: FilesTab(id: id, files: model.details?.id == id ? model.details?.files ?? [] : [])
                     case .trackers: TrackersTab(trackers: model.details?.id == id ? model.details?.trackers ?? [] : [])
                     case .peers: PeersTab(id: id, peers: model.details?.id == id ? model.details?.peers ?? [] : [])
+                    case .map: SwarmMapView(focus: id)
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)

@@ -23,10 +23,14 @@ struct ContentView: View {
                 if let conflict = model.connectivity.report?.conflict {
                     PortConflictBanner(conflict: conflict)
                 }
-                switch listMode {
-                case .compact: TorrentTable(confirmRemove: $confirmRemove)
-                case .detailed: DetailedTorrentList(confirmRemove: $confirmRemove)
-                case .grid: TorrentGrid(confirmRemove: $confirmRemove)
+                if model.sidebarSelection == .swarmMap {
+                    SwarmMapView()
+                } else {
+                    switch listMode {
+                    case .compact: TorrentTable(confirmRemove: $confirmRemove)
+                    case .detailed: DetailedTorrentList(confirmRemove: $confirmRemove)
+                    case .grid: TorrentGrid(confirmRemove: $confirmRemove)
+                    }
                 }
                 StatusBar()
             }

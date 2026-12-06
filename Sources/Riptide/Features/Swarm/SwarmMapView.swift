@@ -1,0 +1,379 @@
+import SwiftUI
+import TorrentKit
+
+/// A live map of what's transferring: this Mac in the middle, active torrents around it, their peers fanned out
+/// beyond. Lines carry flowing dashes: blue for data coming in, green for data going out; width and flow speed
+/// follow the rate. Hover a node for details, click a torrent to inspect it. Peers are fetched only while this
+/// view is shown (AppModel.tick: `mapPeers`, or the inspector's peer list for the Map tab).
+///
+/// `focus`: one torrent in the middle with all its peers (inspector ▸ Map), instead of the whole app.
+struct SwarmMapView: View {
+    static let maxTorrents = 12
+    static let maxPeersPerTorrent = 14
+    static let maxFocusPeers = 28
+    /// Below this a connection is only keep-alives: drawn as idle.
+    static let busyRate = 1024
+
+    var focus: String?
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = SwarmMotion()
+    @State private var hovered: String?
+
+    var body: some View {
+        let scene = SwarmScene(model: model, focus: focus)
+        ZStack(alignment: .topLeading) {
+            if scene.torrents.isEmpty || (focus != nil && scene.peerCount + scene.torrents[0].idlePeers == 0) {
+                ContentUnavailableView(focus == nil ? "Nothing Is Transferring" : "No Peers Connected",
+                                       systemImage: "point.3.filled.connected.trianglepath.dotted",
+                                       description: Text(focus == nil
+                                           ? "The map shows torrents that are uploading or downloading and the peers they're connected to."
+                                           : "Peers appear here as they connect."))
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+                    Canvas { ctx, size in
+                        let targets = SwarmLayout.positions(for: scene.layoutInput, in: size, torrentAtCenter: focus != nil)
+                        let positions = motion.step(to: targets, parents: scene.parents, now: timeline.date)
+                        SwarmRenderer(scene: scene, positions: positions, hovered: hovered, showCenter: focus == nil,
+                                      time: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate).draw(in: &ctx, size: size)
+                    }
+                }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point): hovered = motion.hit(point, scene: scene)
+                    case .ended: hovered = nil
+                    }
+                }
+                .onTapGesture { point in
+                    guard focus == nil else { return }
+                    if let key = motion.hit(point, scene: scene), scene.torrent(key) != nil { model.openInspector(for: [key]) }
+                }
+                if focus == nil { legend(scene) } else { compactLegend(scene) }
+                if let hovered, let card = scene.card(for: hovered, model: model) {
+                    HoverCard(lines: card)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(12)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .background(
+            RadialGradient(colors: [Color.accentColor.opacity(0.07), .clear], center: .center, startRadius: 20, endRadius: 600)
+        )
+    }
+
+    private func compactLegend(_ scene: SwarmScene) -> some View {
+        HStack(spacing: 10) {
+            Label("In", systemImage: "circle.fill").foregroundStyle(SwarmRenderer.down)
+            Label("Out", systemImage: "circle.fill").foregroundStyle(SwarmRenderer.up)
+            Label("LAN", systemImage: "circle").foregroundStyle(SwarmRenderer.lan)
+            Text("\(scene.peerCount) busy · \(scene.torrents.first?.idlePeers ?? 0) idle").foregroundStyle(.secondary)
+        }
+        .labelStyle(LegendLabelStyle())
+        .font(.caption2)
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    }
+
+    private func legend(_ scene: SwarmScene) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Label("Download", systemImage: "circle.fill").foregroundStyle(SwarmRenderer.down)
+                Label("Upload", systemImage: "circle.fill").foregroundStyle(SwarmRenderer.up)
+                Label("Local network", systemImage: "circle").foregroundStyle(SwarmRenderer.lan)
+            }
+            .labelStyle(LegendLabelStyle())
+            Text("\(scene.torrents.count) active torrent\(scene.torrents.count == 1 ? "" : "s") · \(scene.peerCount) busy peers"
+                 + (scene.hiddenTorrents > 0 ? " · \(scene.hiddenTorrents) quieter torrents not shown" : ""))
+                .foregroundStyle(.secondary)
+        }
+        .font(.caption)
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
+    }
+}
+
+private struct LegendLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.icon.font(.system(size: 8)); configuration.title.foregroundStyle(.primary) }
+    }
+}
+
+private struct HoverCard: View {
+    let lines: [String]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(lines.first ?? "").font(.callout.weight(.semibold)).lineLimit(2)
+            ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { Text($0.element).font(.caption).foregroundStyle(.secondary) }
+        }
+        .monospacedDigit()
+        .padding(10)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+// MARK: - Scene
+
+/// What the map shows, built from the model once per view update (≈ once a second).
+struct SwarmScene {
+    struct Peer {
+        let key: String
+        let info: PeerInfo
+        let isLocal: Bool
+        var rate: Int { info.downloadRate + info.uploadRate }
+        var isIdle: Bool { rate < SwarmMapView.busyRate }
+    }
+    struct Torrent {
+        let status: TorrentStatus
+        let title: String
+        let peers: [Peer]
+        let idlePeers: Int
+        var id: String { status.id }
+    }
+
+    let torrents: [Torrent]
+    let hiddenTorrents: Int
+    let totalDown: Int
+    let totalUp: Int
+
+    /// Peers actually moving data.
+    var peerCount: Int { torrents.reduce(0) { $0 + $1.peers.filter { !$0.isIdle }.count } }
+    var layoutInput: [SwarmLayout.Torrent] { torrents.map { SwarmLayout.Torrent(id: $0.id, peers: $0.peers.map(\.key)) } }
+    var parents: [String: String] {
+        var out: [String: String] = [:]
+        for t in torrents { out[t.id] = SwarmLayout.centerKey; for p in t.peers { out[p.key] = t.id } }
+        return out
+    }
+
+    @MainActor
+    init(model: AppModel, focus: String? = nil) {
+        let own = model.ownAddresses
+        func node(_ t: TorrentStatus, _ all: [PeerInfo], cap: Int, includeIdle: Bool) -> Torrent {
+            let ranked = all.sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
+            let candidates = includeIdle ? ranked : ranked.filter { $0.downloadRate + $0.uploadRate >= SwarmMapView.busyRate }
+            let peers = candidates.prefix(cap).map {
+                Peer(key: "\(t.id)|\($0.id)", info: $0, isLocal: LocalNetwork.isOnLink($0.ip, addresses: own))
+            }
+            let busyShown = peers.filter { !$0.isIdle }.count
+            return Torrent(status: t, title: Self.shortTitle(t.name), peers: peers, idlePeers: max(0, all.count - busyShown))
+        }
+        if let focus {
+            // Inspector ▸ Map: this torrent and every peer (idle ones faded), from the inspector's peer list.
+            let peers = model.details?.id == focus ? model.details?.peers ?? [] : []
+            torrents = model.status(focus).map { [node($0, peers, cap: SwarmMapView.maxFocusPeers, includeIdle: true)] } ?? []
+            hiddenTorrents = 0
+            totalDown = torrents.first?.status.downloadRate ?? 0
+            totalUp = torrents.first?.status.uploadRate ?? 0
+            return
+        }
+        let active = model.torrents.filter { model.transferring.contains($0.id) }
+            .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
+        let shown = active.prefix(SwarmMapView.maxTorrents)
+        torrents = shown.map { node($0, model.mapPeers[$0.id] ?? [], cap: SwarmMapView.maxPeersPerTorrent, includeIdle: false) }
+        hiddenTorrents = active.count - shown.count
+        totalDown = model.totalDownloadRate
+        totalUp = model.totalUploadRate
+    }
+
+    func torrent(_ key: String) -> Torrent? { torrents.first { $0.id == key } }
+    func peer(_ key: String) -> (Peer, Torrent)? {
+        for t in torrents { if let p = t.peers.first(where: { $0.key == key }) { return (p, t) } }
+        return nil
+    }
+
+    /// "Severance · S2" / "The Family Plan" instead of the whole release name.
+    static func shortTitle(_ name: String) -> String {
+        guard let info = ReleaseInfo.parse(name) else { return name.count > 34 ? String(name.prefix(32)) + "…" : name }
+        if case .show(let seasons, let episode) = info.kind, let first = seasons.first {
+            let s = seasons.count > 1 ? "S\(first)–\(seasons.last!)" : "S\(first)"
+            return "\(info.title) · \(s)\(episode.map { "E\($0)" } ?? "")"
+        }
+        return info.title
+    }
+
+    @MainActor
+    func card(for key: String, model: AppModel) -> [String]? {
+        if key == SwarmLayout.centerKey {
+            return ["This Mac", "↓ \(Fmt.speedAlways(totalDown))   ↑ \(Fmt.speedAlways(totalUp))",
+                    "\(torrents.count) torrents on the map, \(peerCount) busy peers"]
+        }
+        if let t = torrent(key) {
+            return [t.status.name,
+                    "↓ \(Fmt.speedAlways(t.status.downloadRate))   ↑ \(Fmt.speedAlways(t.status.uploadRate))",
+                    "\(Fmt.percent(t.status.progress)) · \(t.status.connectedPeers) connected (\(t.peers.filter { !$0.isIdle }.count) busy, \(t.idlePeers) idle)"]
+        }
+        if let (p, t) = peer(key) {
+            let i = p.info
+            let address = (i.ip.contains(":") ? "[\(i.ip)]" : i.ip) + ":\(String(i.port))"
+            let country = model.features.blocklist.country(for: i.ip).map { "\(CountryDatabase.flag($0)) \($0)" }
+            let flags = [p.isLocal ? "local network" : nil, i.isIncoming ? "incoming" : "outgoing", i.isUTP ? "µTP" : "TCP",
+                         i.isEncrypted ? "encrypted" : nil, i.isSeed ? "seed" : nil].compactMap { $0 }
+            return [i.client.isEmpty ? address : i.client,
+                    [address, country].compactMap { $0 }.joined(separator: "  "),
+                    "↓ \(Fmt.speedAlways(i.downloadRate))   ↑ \(Fmt.speedAlways(i.uploadRate))",
+                    "Has \(Fmt.percent(i.progress)) · \(flags.joined(separator: ", "))",
+                    "Torrent: \(t.title)"]
+        }
+        return nil
+    }
+}
+
+// MARK: - Motion
+
+/// Eases nodes towards their layout positions; new nodes grow out of their parent.
+@MainActor
+final class SwarmMotion {
+    private(set) var positions: [String: CGPoint] = [:]
+    private var last: Date?
+
+    func step(to targets: [String: CGPoint], parents: [String: String], now: Date) -> [String: CGPoint] {
+        let dt = min(0.1, max(0, last.map { now.timeIntervalSince($0) } ?? 0))
+        last = now
+        let k = CGFloat(1 - exp(-dt * 5))
+        var next: [String: CGPoint] = [:]
+        for (key, target) in targets {
+            let start = positions[key] ?? parents[key].flatMap { positions[$0] } ?? positions[SwarmLayout.centerKey] ?? target
+            next[key] = CGPoint(x: start.x + (target.x - start.x) * k, y: start.y + (target.y - start.y) * k)
+        }
+        positions = next
+        return next
+    }
+
+    /// The node under `point`: torrents and this Mac first (they're bigger), then the nearest peer.
+    func hit(_ point: CGPoint, scene: SwarmScene) -> String? {
+        func d(_ key: String) -> CGFloat { positions[key].map { hypot($0.x - point.x, $0.y - point.y) } ?? .infinity }
+        if positions[SwarmLayout.centerKey] != nil, d(SwarmLayout.centerKey) < 40 { return SwarmLayout.centerKey }
+        if let t = scene.torrents.map(\.id).min(by: { d($0) < d($1) }), d(t) < 46 { return t }
+        let peers = scene.torrents.flatMap { $0.peers.map(\.key) }
+        if let p = peers.min(by: { d($0) < d($1) }), d(p) < 16 { return p }
+        return nil
+    }
+}
+
+// MARK: - Drawing
+
+struct SwarmRenderer {
+    static let down = Color.blue
+    static let up = Color.green
+    static let lan = Color.teal
+
+    let scene: SwarmScene
+    let positions: [String: CGPoint]
+    let hovered: String?
+    var showCenter = true
+    let time: TimeInterval
+
+    /// With a hovered node, everything not connected to it fades.
+    private func emphasis(_ keys: String...) -> Double {
+        guard let hovered else { return 1 }
+        return keys.contains(hovered) ? 1 : 0.18
+    }
+
+    func draw(in ctx: inout GraphicsContext, size: CGSize) {
+        let center = positions[SwarmLayout.centerKey] ?? CGPoint(x: size.width / 2, y: size.height / 2)
+        // Edges first, nodes on top.
+        for t in scene.torrents {
+            guard let node = positions[t.id] else { continue }
+            let torrentFocus = hovered.map { h in h == t.id || h == SwarmLayout.centerKey || t.peers.contains { $0.key == h } } ?? true
+            if showCenter {
+                flow(&ctx, from: center, to: node, up: t.status.uploadRate, down: t.status.downloadRate, opacity: torrentFocus ? 1 : 0.15)
+            }
+            for p in t.peers {
+                guard let point = positions[p.key] else { continue }
+                flow(&ctx, from: node, to: point, up: p.isIdle ? 0 : p.info.uploadRate, down: p.isIdle ? 0 : p.info.downloadRate,
+                     opacity: emphasis(p.key, t.id) * (p.isIdle ? 0.6 : 1))
+            }
+        }
+        for t in scene.torrents {
+            for (rank, p) in t.peers.enumerated() {
+                guard let point = positions[p.key] else { continue }
+                let labelled = (!p.isIdle && rank < (showCenter ? 4 : 5)) || hovered == p.key
+                peerNode(&ctx, p, at: point, center: positions[t.id] ?? center, labelled: labelled, opacity: emphasis(p.key, t.id))
+            }
+        }
+        for t in scene.torrents {
+            if let node = positions[t.id] {
+                let focus = hovered.map { h in h == t.id || h == SwarmLayout.centerKey || t.peers.contains { $0.key == h } } ?? true
+                torrentNode(&ctx, t, at: node, opacity: focus ? 1 : 0.25)
+            }
+        }
+        if showCenter { centerNode(&ctx, at: center) }
+    }
+
+    /// A connection: a faint base line, plus flowing dashes per direction (out = upload, in = download),
+    /// side by side when data flows both ways.
+    private func flow(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, up: Int, down: Int, opacity: Double) {
+        var base = Path()
+        base.move(to: a)
+        base.addLine(to: b)
+        ctx.stroke(base, with: .color(.secondary.opacity(0.18 * opacity)), lineWidth: 1)
+        let length = max(1, hypot(b.x - a.x, b.y - a.y))
+        let normal = CGPoint(x: -(b.y - a.y) / length, y: (b.x - a.x) / length)
+        let both = up >= SwarmMapView.busyRate && down >= SwarmMapView.busyRate
+        // A direction carrying only protocol chatter (under 1 KB/s) gets no flow.
+        for (rate, color, outward) in [(up, Self.up, true), (down, Self.down, false)] where rate >= SwarmMapView.busyRate {
+            let shift: CGFloat = both ? (outward ? 2.5 : -2.5) : 0
+            let start = CGPoint(x: (outward ? a.x : b.x) + normal.x * shift, y: (outward ? a.y : b.y) + normal.y * shift)
+            let end = CGPoint(x: (outward ? b.x : a.x) + normal.x * shift, y: (outward ? b.y : a.y) + normal.y * shift)
+            var path = Path()
+            path.move(to: start)
+            path.addLine(to: end)
+            let width = SwarmLayout.width(forRate: rate)
+            let phase = -CGFloat(time) * SwarmLayout.flowSpeed(forRate: rate)
+            ctx.stroke(path, with: .color(color.opacity(0.85 * opacity)),
+                       style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [max(3, width * 1.6), 9 + width], dashPhase: phase))
+        }
+    }
+
+    private func peerNode(_ ctx: inout GraphicsContext, _ p: SwarmScene.Peer, at point: CGPoint, center: CGPoint, labelled: Bool, opacity: Double) {
+        let r = 3.5 + SwarmLayout.width(forRate: p.rate) * 0.8
+        let rect = CGRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)
+        let share = p.rate > 0 ? Double(p.info.uploadRate) / Double(p.rate) : 0.5
+        let fill = p.isIdle ? Color.gray.opacity(0.45) : (share > 0.66 ? Self.up : (share < 0.34 ? Self.down : Color.mint))
+        ctx.fill(Path(ellipseIn: rect), with: .color(fill.opacity(opacity)))
+        if p.isLocal {
+            ctx.stroke(Path(ellipseIn: rect.insetBy(dx: -3, dy: -3)), with: .color(Self.lan.opacity(opacity)), lineWidth: 2)
+        }
+        guard labelled else { return }
+        let speed = p.info.uploadRate >= p.info.downloadRate ? "↑ \(Fmt.speedAlways(p.info.uploadRate))" : "↓ \(Fmt.speedAlways(p.info.downloadRate))"
+        let name = (p.isLocal ? "LAN · " : "") + (p.info.client.isEmpty ? p.info.ip : p.info.client)
+        let text = Text("\(name)\n\(speed)").font(.system(size: 10)).foregroundColor(.secondary.opacity(opacity))
+        let right = point.x >= center.x
+        ctx.draw(text, at: CGPoint(x: point.x + (right ? r + 5 : -(r + 5)), y: point.y), anchor: right ? .leading : .trailing)
+    }
+
+    private func torrentNode(_ ctx: inout GraphicsContext, _ t: SwarmScene.Torrent, at point: CGPoint, opacity: Double) {
+        let title = ctx.resolve(Text(t.title).font(.system(size: 11, weight: .semibold)))
+        let detail = ctx.resolve(Text("↓ \(Fmt.speedAlways(t.status.downloadRate))  ↑ \(Fmt.speedAlways(t.status.uploadRate))")
+            .font(.system(size: 10)).foregroundColor(.secondary))
+        let titleSize = title.measure(in: CGSize(width: 180, height: 40))
+        let detailSize = detail.measure(in: CGSize(width: 180, height: 20))
+        let width = max(titleSize.width, detailSize.width) + 18
+        let height = titleSize.height + detailSize.height + 10
+        let rect = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+        let shape = Path(roundedRect: rect, cornerRadius: 9)
+        let tint = t.status.downloadRate > t.status.uploadRate ? Self.down : Self.up
+        ctx.opacity = opacity
+        ctx.fill(shape, with: .color(Color(nsColor: .windowBackgroundColor).opacity(0.95)))
+        ctx.stroke(shape, with: .color(tint.opacity(0.7)), lineWidth: hovered == t.id ? 2.5 : 1.2)
+        ctx.draw(title, in: CGRect(x: rect.minX + 9, y: rect.minY + 5, width: width - 18, height: titleSize.height))
+        ctx.draw(detail, in: CGRect(x: rect.minX + 9, y: rect.minY + 5 + titleSize.height, width: width - 18, height: detailSize.height))
+        ctx.opacity = 1
+    }
+
+    private func centerNode(_ ctx: inout GraphicsContext, at point: CGPoint) {
+        let r: CGFloat = 34
+        let rect = CGRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)
+        ctx.fill(Path(ellipseIn: rect), with: .linearGradient(Gradient(colors: [Self.down.opacity(0.9), Self.up.opacity(0.9)]),
+                                                                startPoint: CGPoint(x: rect.minX, y: rect.minY),
+                                                                endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
+        ctx.stroke(Path(ellipseIn: rect.insetBy(dx: -4, dy: -4)), with: .color(.white.opacity(0.35)), lineWidth: 1)
+        ctx.draw(Text(Image(systemName: "laptopcomputer")).font(.system(size: 20)).foregroundColor(.white), at: point)
+        let label = Text("↓ \(Fmt.speedAlways(scene.totalDown))  ↑ \(Fmt.speedAlways(scene.totalUp))")
+            .font(.system(size: 11, weight: .semibold)).foregroundColor(.primary)
+        ctx.draw(label, at: CGPoint(x: point.x, y: point.y + r + 14))
+    }
+}

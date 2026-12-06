@@ -21,6 +21,10 @@ struct SidebarView: View {
                 // Feature filters (Features/Trackers, Features/Media).
                 SeedGoalSidebarRow()
                 MissingDataSidebarRow()
+                Label("Swarm Map", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                    .badge(model.transferring.count)
+                    .tag(SidebarItem.swarmMap)
+                    .help("Live map of active torrents and their peers")
             }
             Section("Type") {
                 ForEach(StatusFilter.kinds, id: \.self) { f in

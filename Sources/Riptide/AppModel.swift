@@ -94,6 +94,8 @@ enum SidebarItem: Hashable {
     case tracker(String)
     /// A filter contributed by a feature module (`AppFeature.sidebarFilter`).
     case feature(String)
+    /// The live Swarm Map of active torrents and their peers (Features/Swarm).
+    case swarmMap
     /// A TV show, one of its seasons, or a movie collection detected from names (`MediaCatalog`).
     case show(String)
     case season(String, Int)
@@ -293,7 +295,7 @@ final class AppModel {
     private var lastUploadActivity: [String: Date] = [:]
     private var lastResumeSave = Date()
 
-    enum InspectorTab: String, CaseIterable { case general = "General", files = "Files", trackers = "Trackers", peers = "Peers" }
+    enum InspectorTab: String, CaseIterable { case general = "General", files = "Files", trackers = "Trackers", peers = "Peers", map = "Map" }
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -462,6 +464,12 @@ final class AppModel {
         let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
         let watchLAN = settings.lanUploadFirst
         let own = ownAddresses
+        // Peers for the Swarm Map, only while it's shown: the busiest active torrents.
+        let mapIDs: [String] = sidebarSelection == .swarmMap
+            ? torrents.filter { transferring.contains($0.id) }
+                .sorted { $0.downloadRate + $0.uploadRate > $1.downloadRate + $1.uploadRate }
+                .prefix(SwarmMapView.maxTorrents).map(\.id)
+            : []
         engineQueue.async {
             if wantStats { session.requestStats() }
             let statuses = session.statuses()
@@ -472,21 +480,23 @@ final class AppModel {
                 switch tab {
                 case .files: d.files = session.files(inspected)
                 case .trackers: d.trackers = session.trackers(inspected)
-                case .peers: d.peers = session.peers(inspected)
+                case .peers, .map: d.peers = session.peers(inspected)
                 case .general: break
                 }
                 details = d
             }
             // Torrents uploading to a computer on the local network: only uploading torrents' peers are fetched.
-            var lanUploads: Set<String> = []
-            if watchLAN {
-                for t in statuses where t.uploadRate > 0
-                    && session.peers(t.id).contains(where: { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }) {
-                    lanUploads.insert(t.id)
-                }
-            }
+            // One peer fetch per torrent serves both the LAN check (uploading torrents) and the map.
+            var peers: [String: [PeerInfo]] = [:]
+            let uploading = watchLAN ? statuses.filter { $0.uploadRate > 0 }.map(\.id) : []
+            for id in Set(uploading + mapIDs) { peers[id] = session.peers(id) }
+            let lanUploads = Set(uploading.filter { id in
+                peers[id, default: []].contains { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }
+            })
+            let mapPeers = peers.filter { mapIDs.contains($0.key) }
             Task { @MainActor in
                 AppModel.shared.apply(statuses: statuses, events: events, details: details, lanUploads: lanUploads)
+                AppModel.shared.mapPeers = mapPeers
             }
         }
     }
@@ -688,6 +698,7 @@ final class AppModel {
             case .season(let key, let number):
                 if catalog.show(key)?.seasons.first(where: { $0.number == number })?.torrentIDs.contains(t.id) != true { return false }
             case .collection(let key): if catalog.collection(key)?.torrentIDs.contains(t.id) != true { return false }
+            case .swarmMap: if !transferring.contains(t.id) { return false }
             case nil: break
             }
             return true
@@ -741,6 +752,8 @@ final class AppModel {
 
     /// Caps uploads while a download is actually moving data (or did in the last 30 s), so a stalled
     /// download doesn't hold the cap forever.
+    /// Peers of the torrents on the Swarm Map (empty unless it's shown).
+    var mapPeers: [String: [PeerInfo]] = [:]
     /// Torrents uploading to a computer on the local network (last tick).
     private(set) var lanUploads: Set<String> = []
     /// Internet uploads are capped because something uploads on the LAN (held 30 s like the other modes).
@@ -977,7 +990,7 @@ final class AppModel {
     }
 
     /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab>, riptide://stats,
-    /// riptide://window/open, riptide://window/close, riptide://window/mini (toggles the mini window)
+    /// riptide://window/open, riptide://window/close, riptide://window/mini (toggles the mini window), riptide://map
     /// — for scripting and verification.
     private func handleCommand(_ url: URL) {
         switch (url.host, url.path) {
@@ -989,6 +1002,20 @@ final class AppModel {
             openMainWindowAction?()
         case ("window", "/mini"):
             toggleMiniWindow()
+        case ("map", let path):
+            // riptide://map: the Swarm Map; riptide://map/<id> (or /busiest): that torrent in the inspector's Map tab.
+            var id = String(path.dropFirst())
+            if id == "busiest" {
+                id = torrents.max { $0.downloadRate + $0.uploadRate < $1.downloadRate + $1.uploadRate }?.id ?? ""
+            }
+            if !id.isEmpty, status(id) != nil {
+                sidebarSelection = .status(.all)
+                openInspector(for: [id])
+                inspectorTab = .map
+            } else {
+                sidebarSelection = .swarmMap
+            }
+            openMainWindowAction?()
         case ("debug", "/windows"):
             // Verification hook: every window's class, visibility, level and frame, into riptide.log.
             for w in NSApp.windows {

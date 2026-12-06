@@ -206,6 +206,14 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   quality tag; neither → not media). Movies group by the shortest *specific* shared title prefix (two real words, a
   whole title, or one ≥5-letter word shared by ≥3), named by the members' common prefix. `AppModel.catalog` is
   rebuilt only when the id/name set changes; sidebar items `.show`, `.season`, `.collection`.
+- **Swarm Map** (sidebar ▸ Swarm Map, inspector ▸ Map tab; `Features/Swarm/SwarmMapView.swift`,
+  `TorrentKit/Features/Swarm/SwarmLayout.swift`): Canvas + TimelineView (30 fps, paused with Reduce Motion). This Mac
+  in the middle, the 12 busiest active torrents on a ring, up to 14 busy peers (≥ 1 KB/s payload) fanned around each;
+  dashes flow outward green (upload) / inward blue (download), width and speed log-scaled; local peers get a teal
+  ring; hover shows a card, clicking a torrent opens the inspector. Peers are fetched only while the map is shown
+  (`AppModel.mapPeers`, one fetch per torrent shared with the LAN-upload check); the Map tab uses the inspector's
+  peer list (`InspectorTab.map`), torrent in the middle, idle peers faded. Hooks: `riptide://map`,
+  `riptide://map/<id|busiest>`. Peer rates are payload rates (bridge `payload_down/up_speed`).
 - **Main window**: the inspector starts hidden (`showInspector = false`); toolbar actions are separate
   `ToolbarItemGroup`s (a `Divider` in a toolbar renders as an empty slot on the glass toolbar).
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;
@@ -258,7 +266,8 @@ The owner's router: EdgeRouter X, EdgeOS v3.0.1, `ubnt@192.168.1.1` with key aut
 
 ## Verification hooks
 
-- `riptide://window/mini` toggles the mini window; `riptide://debug/windows` logs all windows (class, key, level, frame). Accessibility is granted to the terminal, so a small AXUIElement
+- `riptide://window/mini` toggles the mini window; `riptide://debug/windows` logs all windows (class, key, level, frame);
+  `riptide://map` opens the Swarm Map, `riptide://map/busiest` the busiest torrent's inspector Map tab. Accessibility is granted to the terminal, so a small AXUIElement
   script can read window subroles/sizes; `aerospace debug-windows --window-id <id>` shows how AeroSpace classified one.
 - `open riptide://connectivity/test` (Test Now), `riptide://connectivity/retry` (Retry listening),
   `riptide://settings/<general|transfers|speed|network|identity>`, `riptide://stats`, `riptide://window/open|close`.
