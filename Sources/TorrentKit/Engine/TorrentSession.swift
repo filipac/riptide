@@ -351,7 +351,8 @@ extension EngineEvent {
         case Int32(RT_EVENT_METADATA_RECEIVED): self = .metadataReceived(id: id)
         case Int32(RT_EVENT_TORRENT_ERROR): self = .torrentError(id: id, message: message)
         case Int32(RT_EVENT_FILE_ERROR): self = .fileError(id: id, message: message)
-        case Int32(RT_EVENT_TRACKER_ERROR): self = .trackerError(id: id, message: message)
+        case Int32(RT_EVENT_TRACKER_ERROR): self = .trackerError(id: id, url: address, message: message)
+        case Int32(RT_EVENT_TRACKER_REPLY): self = .trackerReply(id: id, url: message)
         case Int32(RT_EVENT_LISTEN_SUCCEEDED): self = .listenSucceeded(address: address, port: Int(e.port), socket: socket)
         case Int32(RT_EVENT_LISTEN_FAILED):
             self = .listenFailed(address: address, port: Int(e.port), socket: socket, errorCode: Int(e.error_code), message: message)

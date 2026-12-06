@@ -624,8 +624,12 @@ bool rt_torrent_get_trackers(rt_session *s, const char *id, void *ctx, rt_tracke
             int ep_status = RT_TRACKER_NOT_CONTACTED;
             std::string ep_message;
             for (auto const &ih : ep.info_hashes) {
-                std::string const msg = ih.last_error ? ih.last_error.message() : ih.message;
-                bool const skipped = !ep.enabled || msg.find("unreachable") != std::string::npos;
+                // `message` is the tracker's own text (its "failure reason" or warning); `last_error`
+                // is libtorrent's generic code ("tracker sent a failure message"). Prefer the former.
+                std::string const err = ih.last_error ? ih.last_error.message() : std::string();
+                std::string const msg = !ih.message.empty() ? ih.message : err;
+                bool const skipped = !ep.enabled || msg.find("unreachable") != std::string::npos
+                                     || err.find("unreachable") != std::string::npos;
                 if (ih.updating) ep_status = RT_TRACKER_UPDATING;
                 else if (skipped && ep_status == RT_TRACKER_NOT_CONTACTED) ep_status = RT_TRACKER_SKIPPED;
                 else if (ih.fails > 0 && !skipped && ep_status != RT_TRACKER_WORKING) ep_status = RT_TRACKER_ERROR;
@@ -729,8 +733,13 @@ void rt_session_poll_events(rt_session *s, void *ctx, rt_event_cb cb) {
             ev.type = RT_EVENT_TRACKER_ERROR;
             id = torrent_id(t);
             std::string const reason = t->failure_reason();
-            message = std::string(t->tracker_url()) + ": " + (reason.empty() ? t->error.message() : reason);
+            message = reason.empty() ? t->error.message() : reason;
+            address = t->tracker_url();
             ev.error_code = t->error.value();
+        } else if (auto const *t = lt::alert_cast<lt::tracker_reply_alert>(a)) {
+            ev.type = RT_EVENT_TRACKER_REPLY;
+            id = torrent_id(t);
+            message = t->tracker_url();
         } else if (auto const *t = lt::alert_cast<lt::listen_succeeded_alert>(a)) {
             ev.type = RT_EVENT_LISTEN_SUCCEEDED;
             address = addr_string(t->address);

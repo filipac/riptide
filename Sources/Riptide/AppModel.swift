@@ -22,7 +22,7 @@ final class LogFile {
 }
 
 enum StatusFilter: String, CaseIterable, Hashable {
-    case all, active, downloading, seeding, completed, paused, queued, checking, errors
+    case all, active, downloading, seeding, completed, paused, queued, checking, errors, trackerErrors
 
     var label: String {
         switch self {
@@ -35,6 +35,7 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .active: "Active"
         case .checking: "Checking"
         case .errors: "Errors"
+        case .trackerErrors: "Tracker errors"
         }
     }
 
@@ -49,11 +50,13 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .active: "bolt.horizontal.circle"
         case .checking: "magnifyingglass.circle"
         case .errors: "exclamationmark.triangle"
+        case .trackerErrors: "antenna.radiowaves.left.and.right.slash"
         }
     }
 
-    /// `recentlyActive`: torrents that moved data in the last few seconds (see AppModel.isTransferring).
-    func matches(_ t: TorrentStatus, recentlyActive: Set<String> = []) -> Bool {
+    /// `recentlyActive`: torrents that moved data in the last few seconds; `trackerErrors`: torrents
+    /// whose last announce was rejected (both tracked by AppModel from engine events).
+    func matches(_ t: TorrentStatus, recentlyActive: Set<String> = [], trackerErrors: Set<String> = []) -> Bool {
         switch self {
         case .all: true
         case .downloading: t.activity == .downloading || t.activity == .downloadingMetadata
@@ -64,6 +67,7 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .active: recentlyActive.contains(t.id)
         case .checking: t.activity == .checking
         case .errors: t.activity == .error
+        case .trackerErrors: trackerErrors.contains(t.id)
         }
     }
 }
@@ -98,10 +102,12 @@ struct TorrentRow: Identifiable, Hashable {
     let queuePosition: Int        // Int.max when not queued, for sorting
     let added: Date
     let savePath: String
+    let trackerError: String
+    let isComplete: Bool
 
     var stateLabel: String { statusText }
 
-    init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool) {
+    init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil) {
         id = t.id
         name = t.name
         size = t.totalWanted
@@ -111,9 +117,13 @@ struct TorrentRow: Identifiable, Hashable {
         case .downloading where t.isForced: "Downloading (forced)"
         case .seeding where t.isForced: "Seeding (forced)"
         case .paused where stoppedBySeedLimit: "Finished seeding"
+        case .seeding where trackerError != nil, .downloading where trackerError != nil:
+            "\(t.activity.label) · tracker error"
         default: t.activity.label
         }
         error = t.error
+        self.trackerError = trackerError ?? ""
+        isComplete = t.hasMetadata && t.remaining == 0
         downloadRate = t.downloadRate / 1024 * 1024
         uploadRate = t.uploadRate / 1024 * 1024
         eta = t.eta ?? Int.max
@@ -400,7 +410,15 @@ final class AppModel {
             log("Error in \(name(of: id)): \(message)")
         case .fileError(let id, let message):
             log("File error in \(name(of: id)): \(message)")
-        case .trackerError, .metadataReceived, .torrentRemoved:
+        case .trackerError(let id, let url, let message):
+            // Sockets that can't reach a tracker (e.g. IPv6 to an IPv4-only tracker) aren't failures.
+            // Mirrors report the same reason; log each torrent once per reason.
+            guard !message.contains("unreachable"), trackerErrors[id] != message else { break }
+            trackerErrors[id] = message
+            log("Tracker error for \(name(of: id)): \(message) (\(URL(string: url)?.host ?? url))")
+        case .trackerReply(let id, _):
+            if trackerErrors.removeValue(forKey: id) != nil { log("Tracker accepted \(name(of: id)) again") }
+        case .metadataReceived, .torrentRemoved:
             break
         case .listenSucceeded(let address, let port, let socket):
             listenFailures.removeAll { $0.address == address && $0.socket == "\(socket)" }
@@ -480,7 +498,8 @@ final class AppModel {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let filtered = torrents.filter { t in
             switch sidebarSelection {
-            case .status(let f): if !f.matches(t, recentlyActive: transferring) { return false }
+            case .status(let f):
+                if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys)) { return false }
             case .group(let g): if library.groupID(of: t.id) != g { return false }
             case .ungrouped: if library.groupID(of: t.id) != nil { return false }
             case nil: break
@@ -490,7 +509,8 @@ final class AppModel {
         let groups = Dictionary(uniqueKeysWithValues: library.groups.map { ($0.id, $0) })
         let rows = filtered.map { t in
             TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
-                       stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true)
+                       stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
+                       trackerError: trackerErrors[t.id])
         }
         // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
         return rows.sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
@@ -498,12 +518,15 @@ final class AppModel {
 
     func count(_ filter: StatusFilter) -> Int {
         let active = transferring
-        return torrents.lazy.filter { filter.matches($0, recentlyActive: active) }.count
+        let failing = Set(trackerErrors.keys)
+        return torrents.lazy.filter { filter.matches($0, recentlyActive: active, trackerErrors: failing) }.count
     }
 
     /// Torrents uploading or downloading now, held for a few seconds after traffic stops so the
     /// Active list doesn't flap as rates dip to zero between pieces.
     private(set) var transferring: Set<String> = []
+    /// Torrent id → the tracker's last rejection ("Unregistered torrent", …); cleared by a successful announce.
+    private(set) var trackerErrors: [String: String] = [:]
     @ObservationIgnored private var lastTransfer: [String: Date] = [:]
     private static let activeHold: TimeInterval = 10
 

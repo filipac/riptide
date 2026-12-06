@@ -197,7 +197,8 @@ enum {
     RT_EVENT_EXTERNAL_IP = 11,
     RT_EVENT_STORAGE_MOVED = 12,
     RT_EVENT_STORAGE_MOVE_FAILED = 13,
-    RT_EVENT_SESSION_STATS = 14
+    RT_EVENT_SESSION_STATS = 14,
+    RT_EVENT_TRACKER_REPLY = 15      /* an announce succeeded (clears a tracker error) */
 };
 enum { RT_SOCKET_TCP = 0, RT_SOCKET_UTP = 1, RT_SOCKET_OTHER = 2 };
 enum { RT_PORTMAP_NATPMP = 0, RT_PORTMAP_UPNP = 1 };
@@ -207,13 +208,19 @@ typedef struct {
     int type;                        /* RT_EVENT_* */
     const char *id;                  /* torrent id, or "" */
     const char *message;
-    const char *address;             /* listen / local / external address, or "" */
+    const char *address;             /* listen / local / external address, tracker URL, or "" */
     int port;
     int socket_type;                 /* listen events: RT_SOCKET_*; portmap events: RT_PORTMAP_* */
     int protocol;                    /* portmap events: RT_PROTO_* */
     int external_port;               /* portmap events */
     int error_code;                  /* errno-style value, 0 when none */
     int64_t value;                   /* SESSION_STATS: DHT node count */
+    /* SESSION_STATS only: cumulative since the session started. */
+    int64_t sent_payload;
+    int64_t recv_payload;
+    int64_t sent_total;              /* including protocol overhead */
+    int64_t recv_total;
+    int64_t peers_connected;
 } rt_event;
 typedef void (*rt_event_cb)(void *ctx, const rt_event *ev);
 /* Drains pending alerts. Also writes resume data files as they arrive. */

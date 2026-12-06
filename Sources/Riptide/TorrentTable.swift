@@ -30,8 +30,8 @@ struct TorrentTable: View {
             .width(min: 110, ideal: 150)
             TableColumn("Status", value: \TorrentRow.stateLabel) { row in
                 Text(row.statusText)
-                    .foregroundStyle(row.activity == .error ? .red : .primary)
-                    .help(row.error.isEmpty ? row.statusText : row.error)
+                    .foregroundStyle(row.activity == .error ? .red : (row.trackerError.isEmpty ? .primary : .orange))
+                    .help(!row.error.isEmpty ? row.error : (!row.trackerError.isEmpty ? row.trackerError : row.statusText))
             }
             .width(min: 80, ideal: 110)
             TableColumn("Down", value: \TorrentRow.downloadRate) { Text(Fmt.speed($0.downloadRate)).monospacedDigit() }

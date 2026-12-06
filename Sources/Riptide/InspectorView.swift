@@ -125,13 +125,22 @@ private struct TrackersTab: View {
                 .help(t.url)
                 Text("Tier \(t.tier + 1)" + (t.seeds >= 0 ? " · \(t.seeds) seeds, \(t.peers) peers, \(t.downloaded) downloads" : ""))
                     .font(.caption).foregroundStyle(.secondary)
-                if !t.message.isEmpty { Text(t.message).font(.caption).foregroundStyle(.red) }
+                if !t.message.isEmpty {
+                    Text(t.message).font(.caption).foregroundStyle(.red)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(t.endpoints, id: \.localAddress) { e in
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Image(systemName: symbol(e.status)).foregroundStyle(color(e.status)).font(.caption2)
-                        Text("from \(e.localAddress)").font(.system(.caption2, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                        Text(endpointText(e)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("from \(e.localAddress)").font(.system(.caption2, design: .monospaced))
+                                .lineLimit(1).truncationMode(.middle)
+                            Text(endpointText(e)).font(.caption2)
+                                .foregroundStyle(e.status == .error ? Color.red : Color.secondary)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .help(e.message)
                 }
             }
             .padding(.vertical, 2)

@@ -214,7 +214,9 @@ public enum EngineEvent: Sendable, Equatable {
     case metadataReceived(id: String)
     case torrentError(id: String, message: String)
     case fileError(id: String, message: String)
-    case trackerError(id: String, message: String)
+    /// `message` is the tracker's own reason when it sent one ("Unregistered torrent").
+    case trackerError(id: String, url: String, message: String)
+    case trackerReply(id: String, url: String)
     case listenSucceeded(address: String, port: Int, socket: SocketKind)
     case listenFailed(address: String, port: Int, socket: SocketKind, errorCode: Int, message: String)
     case portMapped(transport: MappingTransport, protocol: MappingProtocol, externalPort: Int, localAddress: String)

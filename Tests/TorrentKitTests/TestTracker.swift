@@ -18,6 +18,12 @@ final class TestTracker: @unchecked Sendable {
     private var _announces: [Announce] = []
     private var swarm: [[UInt8]: Set<Int>] = [:]
     private(set) var port: UInt16 = 0
+    /// When set, every announce is rejected with this "failure reason" (like a private tracker would).
+    var failureReason: String? {
+        get { lock.withLock { _failureReason } }
+        set { lock.withLock { _failureReason = newValue } }
+    }
+    private var _failureReason: String?
 
     var announces: [Announce] { lock.withLock { _announces } }
     var announceURL: String { "http://127.0.0.1:\(port)/announce" }
@@ -80,7 +86,12 @@ final class TestTracker: @unchecked Sendable {
             }
             if peerPort > 0 { swarm[hash, default: []].insert(peerPort) }
         }
-        let body = Bencode.encode(.dict(["interval": .int(5), "min interval": .int(1), "peers": .bytes(compact)]))
+        let body: Data
+        if let reason = failureReason {
+            body = Bencode.encode(.dict(["failure reason": .bytes(Data(reason.utf8))]))
+        } else {
+            body = Bencode.encode(.dict(["interval": .int(5), "min interval": .int(1), "peers": .bytes(compact)]))
+        }
         var response = Data("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
         response.append(body)
         conn.send(content: response, completion: .contentProcessed { _ in conn.cancel() })

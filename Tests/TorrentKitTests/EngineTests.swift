@@ -181,3 +181,43 @@ struct EngineTests {
     #expect(!events.contains { if case .listenSucceeded = $0 { true } else { false } }, "no fallback port")
     #expect(PortOwnership.listeners(port: port).contains { $0.pid == getpid() && $0.proto == .tcp })
 }
+
+/// A private tracker's rejection text must reach the UI, not just "tracker sent a failure message".
+@Test func trackerFailureReasonIsReported() throws {
+    let tracker = try TestTracker()
+    tracker.failureReason = "Unregistered torrent"
+    let root = try makeTempDir("failure")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let payload = root.appendingPathComponent("file.bin")
+    try Data(repeating: 7, count: 300_000).write(to: payload)
+    let torrent = root.appendingPathComponent("file.torrent")
+    try TorrentSession.createTorrent(from: payload, to: torrent, tracker: tracker.announceURL, pieceSize: 64 * 1024)
+    let session = try TorrentSession(stateDirectory: root.appendingPathComponent("state"), settings: loopbackSettings())
+    defer { session.close() }
+    var req = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+    req.seedModeIfComplete = true
+    req.startMode = .forced
+    let id = try session.add(req).id
+
+    var events: [EngineEvent] = []
+    let reported = waitUntil(timeout: 15) {
+        events += session.pollEvents()
+        return session.trackers(id).first?.status == .error
+    }
+    #expect(reported)
+    let info = try #require(session.trackers(id).first)
+    #expect(info.message == "Unregistered torrent", "got \(info.message)")
+    #expect(info.endpoints.contains { $0.status == .error && $0.message == "Unregistered torrent" })
+    events += session.pollEvents()
+    #expect(events.contains { if case .trackerError(let eid, let url, let m) = $0 { eid == id && m == "Unregistered torrent" && url == tracker.announceURL } else { false } },
+            "events: \(events)")
+
+    // When the tracker accepts the torrent again, a reply event clears the error.
+    tracker.failureReason = nil
+    session.reannounce(id)
+    let recovered = waitUntil(timeout: 15) {
+        events += session.pollEvents()
+        return events.contains { if case .trackerReply(let eid, _) = $0 { eid == id } else { false } }
+    }
+    #expect(recovered)
+}
