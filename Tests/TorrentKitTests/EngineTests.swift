@@ -79,6 +79,64 @@ struct EngineTests {
         #expect(peerNames.allSatisfy { $0.contains("qBittorrent") }, "peer clients: \(peerNames)")
     }
 
+    /// "Local network first" relies on this: the global upload limit doesn't reach local peers (libtorrent's local
+    /// peer class), so capping it slows internet peers only. 6 MB at 16 KB/s would take six minutes.
+    @Test func globalUploadLimitDoesNotReachLocalPeers() throws {
+        let root = try makeTempDir("local-class")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        var seederSettings = loopbackSettings()
+        seederSettings["upload_rate_limit"] = String(16 * 1024)
+        let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"), settings: seederSettings)
+        let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"), settings: loopbackSettings())
+        defer { seeder.close(); leecher.close() }
+
+        var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+        seedReq.seedModeIfComplete = true
+        seedReq.startMode = .forced
+        _ = try seeder.add(seedReq)
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent),
+                                                 savePath: root.appendingPathComponent("downloads").path)
+        leechReq.startMode = .forced
+        let leeched = try leecher.add(leechReq)
+        #expect(waitUntil(timeout: 15) { seeder.listenPort > 0 && leecher.listenPort > 0 })
+        leecher.connectPeer(leeched.id, ip: "127.0.0.1", port: seeder.listenPort)
+
+        let start = Date()
+        let done = waitUntil(timeout: 30) {
+            _ = seeder.pollEvents(); _ = leecher.pollEvents()
+            return leecher.statuses().first?.isSeeding == true
+        }
+        #expect(done, "a 16 KB/s global cap must not slow a loopback peer (took \(Date().timeIntervalSince(start)) s)")
+    }
+
+    /// The control for the test above, and what priority upload relies on: a per-torrent limit (the torrent's own
+    /// peer class) does reach local peers.
+    @Test func perTorrentUploadLimitReachesLocalPeers() throws {
+        let root = try makeTempDir("torrent-class")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"), settings: loopbackSettings())
+        let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"), settings: loopbackSettings())
+        defer { seeder.close(); leecher.close() }
+
+        var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+        seedReq.seedModeIfComplete = true
+        seedReq.startMode = .forced
+        let seeded = try seeder.add(seedReq)
+        seeder.setLimits(seeded.id, downloadBps: 0, uploadBps: 16 * 1024)
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent),
+                                                 savePath: root.appendingPathComponent("downloads").path)
+        leechReq.startMode = .forced
+        let leeched = try leecher.add(leechReq)
+        #expect(waitUntil(timeout: 15) { seeder.listenPort > 0 && leecher.listenPort > 0 })
+        leecher.connectPeer(leeched.id, ip: "127.0.0.1", port: seeder.listenPort)
+
+        _ = waitUntil(timeout: 5) { _ = seeder.pollEvents(); _ = leecher.pollEvents(); return false }
+        let progress = leecher.statuses().first?.progress ?? 1
+        #expect(progress < 0.5, "a 16 KB/s per-torrent cap should hold a loopback peer back (progress \(progress))")
+    }
+
     @Test func resumeDataSurvivesRestartAndRemoveDeletesIt() throws {
         let root = try makeTempDir("resume")
         defer { try? FileManager.default.removeItem(at: root) }

@@ -254,6 +254,12 @@ struct StatusBar: View {
             if model.settings.altSpeedEnabled {
                 Label("Turtle", systemImage: "tortoise.fill").foregroundStyle(.orange)
             }
+            if model.lanUploadActive {
+                Label("Local network first · internet ↑ ≤ \(model.settings.lanInternetUploadKBps) KB/s", systemImage: "network")
+                    .foregroundStyle(.teal)
+                    .help(model.lanUploads.isEmpty ? "A local upload just finished; the cap lifts after 30 s"
+                                                   : "Uploading to a computer on your network")
+            }
             if model.uploadPriorityActive {
                 Label("Upload priority · others ↑ ≤ \(model.othersBudgetKBps) KB/s", systemImage: "arrow.up.to.line")
                     .foregroundStyle(.green)

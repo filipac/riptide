@@ -73,6 +73,10 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public var prioritizedUploadKBps = 500
     /// Upload budget shared by all other torrents while a priority-upload torrent uploads.
     public var priorityUploadOthersKBps = 500
+    /// While anything uploads to a computer on the local network, cap uploads to internet peers. The global limit
+    /// never reaches local peers (libtorrent's local peer class), so the LAN transfer keeps full speed.
+    public var lanUploadFirst = true
+    public var lanInternetUploadKBps = 500
 
     // Connections (all off = unlimited by default)
     public var globalMaxConnectionsEnabled = false
@@ -118,7 +122,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     ///   - listenInterfaces: from `listenInterfaces(snapshot:)` (depends on the Mac's current addresses).
     ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
     ///   - downloadsActive: something is downloading right now (enables the prioritize-downloads cap).
-    public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int, downloadsActive: Bool = false) -> [String: String] {
+    public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int, downloadsActive: Bool = false,
+                                   lanUploadActive: Bool = false) -> [String: String] {
         var s: [String: String] = [:]
         func set(_ k: String, _ v: Int) { s[k] = String(v) }
         func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
@@ -146,8 +151,13 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         // Bandwidth (bytes/s, 0 = unlimited)
         let down = altSpeedEnabled ? altDownloadKBps : (downloadLimitEnabled ? downloadLimitKBps : 0)
         var up = altSpeedEnabled ? altUploadKBps : (uploadLimitEnabled ? uploadLimitKBps : 0)
+        // Automatic caps; the strictest wins. They only reach internet peers: local peers aren't in the global class.
         if prioritizeDownloads && downloadsActive {
             let cap = max(1, prioritizedUploadKBps)
+            up = up == 0 ? cap : min(up, cap)
+        }
+        if lanUploadFirst && lanUploadActive {
+            let cap = max(1, lanInternetUploadKBps)
             up = up == 0 ? cap : min(up, cap)
         }
         set("download_rate_limit", max(0, down) * 1024)
@@ -270,7 +280,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
         case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
         case downloadLimitEnabled, downloadLimitKBps, uploadLimitEnabled, uploadLimitKBps, altSpeedEnabled,
-             altDownloadKBps, altUploadKBps, prioritizeDownloads, prioritizedUploadKBps, priorityUploadOthersKBps
+             altDownloadKBps, altUploadKBps, prioritizeDownloads, prioritizedUploadKBps, priorityUploadOthersKBps,
+             lanUploadFirst, lanInternetUploadKBps
         case globalMaxConnectionsEnabled, globalMaxConnections, perTorrentMaxConnectionsEnabled,
              perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
              perTorrentUploadSlots
@@ -311,6 +322,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         prioritizeDownloads = v(.prioritizeDownloads, d.prioritizeDownloads)
         prioritizedUploadKBps = v(.prioritizedUploadKBps, d.prioritizedUploadKBps)
         priorityUploadOthersKBps = v(.priorityUploadOthersKBps, d.priorityUploadOthersKBps)
+        lanUploadFirst = v(.lanUploadFirst, d.lanUploadFirst)
+        lanInternetUploadKBps = v(.lanInternetUploadKBps, d.lanInternetUploadKBps)
         globalMaxConnectionsEnabled = v(.globalMaxConnectionsEnabled, d.globalMaxConnectionsEnabled)
         globalMaxConnections = v(.globalMaxConnections, d.globalMaxConnections)
         perTorrentMaxConnectionsEnabled = v(.perTorrentMaxConnectionsEnabled, d.perTorrentMaxConnectionsEnabled)

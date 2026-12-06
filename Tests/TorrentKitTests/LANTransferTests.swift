@@ -40,3 +40,30 @@ import Testing
         #expect(await PeerAddress("10.0.0.5", defaultPort: 1)!.resolve() == ["10.0.0.5"])
     }
 }
+
+@Suite struct LocalNetworkTests {
+    @Test func localAddresses() {
+        for ip in ["192.168.1.133", "10.0.0.5", "172.16.0.1", "172.31.255.255", "169.254.3.4", "127.0.0.1",
+                   "::ffff:192.168.1.20", "fd12:3456::1", "fe80::1", "::1"] {
+            #expect(LocalNetwork.isLocal(ip), "\(ip)")
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.0.1", "2a02:2f08:8903:5c01::1", "::", "garbage", ""] {
+            #expect(!LocalNetwork.isLocal(ip), "\(ip)")
+        }
+    }
+
+    @Test func lanUploadCapsInternetUploads() {
+        var s = EngineSettings()
+        func up(_ settings: EngineSettings, lan: Bool, downloads: Bool = false) -> String? {
+            settings.libtorrentSettings(listenInterfaces: "", openFileLimit: 1000, downloadsActive: downloads,
+                                        lanUploadActive: lan)["upload_rate_limit"]
+        }
+        #expect(up(s, lan: false) == "0")
+        #expect(up(s, lan: true) == String(500 * 1024))
+        s.prioritizeDownloads = true
+        s.prioritizedUploadKBps = 200
+        #expect(up(s, lan: true, downloads: true) == String(200 * 1024))  // strictest cap wins
+        s.lanUploadFirst = false
+        #expect(up(s, lan: true) == "0")
+    }
+}

@@ -136,7 +136,8 @@ struct TorrentRow: Identifiable, Hashable {
     let noSeeding: Bool
 
     init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil,
-         noSeeding: Bool = false, priorityUpload: Bool = false, session: (up: Int64, down: Int64) = (0, 0)) {
+         noSeeding: Bool = false, priorityUpload: Bool = false, lanUpload: Bool = false,
+         session: (up: Int64, down: Int64) = (0, 0)) {
         self.noSeeding = noSeeding
         sessionUploaded = session.up / 1_048_576 * 1_048_576
         sessionDownloaded = session.down / 1_048_576 * 1_048_576
@@ -146,7 +147,9 @@ struct TorrentRow: Identifiable, Hashable {
         progress = (t.progress * 1000).rounded() / 1000
         activity = t.activity
         statusText = switch t.activity {
-        case .seeding where priorityUpload: t.isForced ? "Seeding (forced, priority)" : "Seeding (priority)"
+        case .seeding where priorityUpload || lanUpload:
+            "Seeding (" + [t.isForced ? "forced" : nil, priorityUpload ? "priority" : nil, lanUpload ? "local network" : nil]
+                .compactMap { $0 }.joined(separator: ", ") + ")"
         case .downloading where t.isForced: "Downloading (forced)"
         case .seeding where t.isForced: "Seeding (forced)"
         case .paused where noSeeding && t.remaining == 0 && t.hasMetadata: "Finished · not seeding"
@@ -352,7 +355,8 @@ final class AppModel {
         appliedListen = settings.listenInterfaces(snapshot: lastSnapshot)
         // Priority upload outranks prioritize-downloads: the others are capped per torrent instead.
         return settings.libtorrentSettings(listenInterfaces: appliedListen, openFileLimit: openFileLimit,
-                                           downloadsActive: downloadPriorityActive && !uploadPriorityActive)
+                                           downloadsActive: downloadPriorityActive && !uploadPriorityActive,
+                                           lanUploadActive: lanUploadActive)
     }
 
     private func settingsDidChange(from old: EngineSettings) {
@@ -437,6 +441,7 @@ final class AppModel {
         let inspected = showInspector && selection.count == 1 ? selection.first : nil
         let tab = inspectorTab
         let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
+        let watchLAN = settings.lanUploadFirst
         engineQueue.async {
             if wantStats { session.requestStats() }
             let statuses = session.statuses()
@@ -452,13 +457,21 @@ final class AppModel {
                 }
                 details = d
             }
+            // Torrents uploading to a computer on the local network: only uploading torrents' peers are fetched.
+            var lanUploads: Set<String> = []
+            if watchLAN {
+                for t in statuses where t.uploadRate > 0
+                    && session.peers(t.id).contains(where: { $0.uploadRate > 0 && LocalNetwork.isLocal($0.ip) }) {
+                    lanUploads.insert(t.id)
+                }
+            }
             Task { @MainActor in
-                AppModel.shared.apply(statuses: statuses, events: events, details: details)
+                AppModel.shared.apply(statuses: statuses, events: events, details: details, lanUploads: lanUploads)
             }
         }
     }
 
-    private func apply(statuses: [TorrentStatus], events: [EngineEvent], details: TorrentDetails?) {
+    private func apply(statuses: [TorrentStatus], events: [EngineEvent], details: TorrentDetails?, lanUploads: Set<String>) {
         tickInFlight = false
         // libtorrent returns torrents in hash order, which varies between calls.
         let sorted = statuses.sorted { $0.id < $1.id }
@@ -481,6 +494,7 @@ final class AppModel {
         if !limitsReset, !sorted.isEmpty { resetPerTorrentLimits() }
         updateDownloadPriority()
         updateUploadPriority()
+        updateLANUpload(lanUploads)
         self.details = details
         for event in events {
             // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
@@ -672,6 +686,7 @@ final class AppModel {
                        trackerError: trackerErrors[t.id],
                        noSeeding: library.torrents[t.id]?.noSeeding == true,
                        priorityUpload: library.torrents[t.id]?.priorityUpload == true,
+                       lanUpload: lanUploads.contains(t.id),
                        session: sessionBaseline[t.id].map { (max(0, t.uploaded - $0.up), max(0, t.downloaded - $0.down)) } ?? (0, 0))
         }
     }
@@ -706,6 +721,24 @@ final class AppModel {
 
     /// Caps uploads while a download is actually moving data (or did in the last 30 s), so a stalled
     /// download doesn't hold the cap forever.
+    /// Torrents uploading to a computer on the local network (last tick).
+    private(set) var lanUploads: Set<String> = []
+    /// Internet uploads are capped because something uploads on the LAN (held 30 s like the other modes).
+    private(set) var lanUploadActive = false
+    @ObservationIgnored private var lastLANUpload: Date?
+
+    private func updateLANUpload(_ ids: Set<String>) {
+        if lanUploads != ids { lanUploads = ids }
+        let now = Date()
+        if !ids.isEmpty { lastLANUpload = now }
+        let active = settings.lanUploadFirst && (lastLANUpload.map { now.timeIntervalSince($0) < 30 } ?? false)
+        guard active != lanUploadActive else { return }
+        lanUploadActive = active
+        try? session?.apply(settings: libtorrentSettings())
+        log(active ? "Uploading to a computer on the local network (\(ids.map(name(of:)).joined(separator: ", "))): internet uploads capped at \(settings.lanInternetUploadKBps) KB/s"
+                   : "Local network upload finished: internet upload cap lifted")
+    }
+
     private func updateUploadPriority() {
         let now = Date()
         let priority = torrents.filter { library.torrents[$0.id]?.priorityUpload == true && !$0.isPaused }

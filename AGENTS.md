@@ -127,6 +127,12 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   Per-torrent limits persist in resume data, so caps are lifted at shutdown and all torrents are reset to their own
   limits once per launch. LAN peers (RFC 1918, fc00::/7, fe80::/10, loopback) are in libtorrent's unlimited local
   peer class by default; global IPv6 addresses on the same LAN are not.
+- **Local network first** (`settings.lanUploadFirst`, default on, `lanInternetUploadKBps`): each tick the poller
+  fetches peers of uploading torrents only; a local peer (`LocalNetwork.isLocal`) receiving data makes
+  `libtorrentSettings(lanUploadActive:)` cap the global upload limit (held 30 s; strictest automatic cap wins).
+  The global limit never reaches local peers, so only internet peers slow down. Engine tests prove both halves:
+  `globalUploadLimitDoesNotReachLocalPeers`, `perTorrentUploadLimitReachesLocalPeers`. (Setting the deprecated
+  `ignore_limits_on_local_network` to false crashed libtorrent in a test; don't.)
 - **Add Peer…** (context menu, inspector Peers tab; `PeerAddress`, `AppModel.addPeer`): IP, [IPv6] or host name
   (resolved with getaddrinfo), port defaults to ours. Private torrents never use LSD/DHT/PEX, so this is how they
   reach another computer on the LAN; libtorrent accepts manual peers for private torrents.
