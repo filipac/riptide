@@ -693,8 +693,8 @@ bool rt_torrent_get_peers(rt_session *s, const char *id, void *ctx, rt_peer_cb c
         e.port = pi.ip.port();
         e.client = pi.client.c_str();
         e.progress = pi.progress;
-        e.download_rate = pi.down_speed;
-        e.upload_rate = pi.up_speed;
+        e.download_rate = pi.payload_down_speed;  // payload, like torrent rates (protocol chatter excluded)
+        e.upload_rate = pi.payload_up_speed;
         e.total_download = pi.total_download;
         e.total_upload = pi.total_upload;
         e.is_seed = bool(pi.flags & lt::peer_info::seed);
