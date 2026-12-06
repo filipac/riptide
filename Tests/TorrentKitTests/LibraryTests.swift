@@ -1,0 +1,218 @@
+import AppKit
+import Foundation
+import Testing
+@testable import TorrentKit
+
+struct IdentityTests {
+    @Test func qBittorrentFingerprintMatchesLibtorrentScheme() {
+        let id = ClientIdentity.qBittorrent(5, 3, 1)
+        #expect(id.userAgent == "qBittorrent/5.3.1")
+        #expect(id.peerFingerprint == "-qB5310-")
+        #expect(ClientIdentity.qBittorrent(4, 6, 7).peerFingerprint == "-qB4670-")
+        #expect(ClientIdentity.fingerprint("qB", 4, 10, 11) == "-qB4AB0-")
+        #expect(ClientIdentity.default == ClientIdentity.qBittorrent(5, 3, 1))
+    }
+
+    @Test func validationCatchesBadInput() {
+        #expect(ClientIdentity.default.validationErrors.isEmpty)
+        #expect(!ClientIdentity(presetID: "custom", userAgent: "", peerFingerprint: "-XX0000-").validationErrors.isEmpty)
+        #expect(!ClientIdentity(presetID: "custom", userAgent: "a\r\nb", peerFingerprint: "-XX0000-").validationErrors.isEmpty)
+        #expect(!ClientIdentity(presetID: "custom", userAgent: "x", peerFingerprint: String(repeating: "a", count: 21)).validationErrors.isEmpty)
+        #expect(ClientIdentity.default.samplePeerID.utf8.count == 20)
+    }
+
+    @Test func identityReachesLibtorrentSettings() {
+        var s = EngineSettings()
+        s.identity = .qBittorrent(4, 6, 7)
+        let lt = s.libtorrentSettings(stableIPv6: [], openFileLimit: 4096)
+        #expect(lt["user_agent"] == "qBittorrent/4.6.7")
+        #expect(lt["peer_fingerprint"] == "-qB4670-")
+        #expect(lt["handshake_client_version"] == "")
+    }
+}
+
+struct SettingsTests {
+    @Test func defaultsAreUnlimitedAndOnPort15927() {
+        let s = EngineSettings()
+        #expect(s.peerPort == 15927)
+        #expect(!s.globalMaxConnectionsEnabled && !s.perTorrentMaxConnectionsEnabled)
+        #expect(!s.globalUploadSlotsEnabled && !s.perTorrentUploadSlotsEnabled)
+        let lt = s.libtorrentSettings(stableIPv6: ["2001:db8::1"], openFileLimit: 10240)
+        #expect(lt["listen_interfaces"] == "0.0.0.0:15927,[2001:db8::1]:15927")
+        #expect(lt["connections_limit"] == "8192")
+        #expect(lt["choking_algorithm"] == "2")
+        #expect(lt["active_seeds"] == "-1")
+        #expect(s.perTorrentConnectionLimit == -1)
+    }
+
+    @Test func ipv6ModesAndLimits() {
+        var s = EngineSettings()
+        s.ipv6Mode = .allAddresses
+        #expect(s.listenInterfaces(stableIPv6: []) == "0.0.0.0:15927,[::]:15927")
+        s.ipv6Mode = .disabled
+        #expect(s.listenInterfaces(stableIPv6: ["2001:db8::1"]) == "0.0.0.0:15927")
+        s.globalMaxConnectionsEnabled = true
+        s.globalMaxConnections = 300
+        s.globalUploadSlotsEnabled = true
+        s.globalUploadSlots = 12
+        s.altSpeedEnabled = true
+        let lt = s.libtorrentSettings(stableIPv6: [], openFileLimit: 10240)
+        #expect(lt["connections_limit"] == "300")
+        #expect(lt["unchoke_slots_limit"] == "12")
+        #expect(lt["choking_algorithm"] == "0")
+        #expect(lt["download_rate_limit"] == String(500 * 1024))
+    }
+
+    @Test func decodingToleratesMissingKeys() throws {
+        let s = try JSONDecoder().decode(EngineSettings.self, from: Data(#"{"peerPort": 5000}"#.utf8))
+        #expect(s.peerPort == 5000)
+        #expect(s.identity == .default)
+        #expect(s.ipv6Mode == .stableOnly)
+    }
+
+    @Test func everyGeneratedSettingIsKnownToLibtorrent() throws {
+        for profile in PerformanceProfile.allCases {
+            var s = EngineSettings()
+            s.performance = profile
+            s.globalUploadSlotsEnabled = profile == .balanced
+            // Throws if libtorrent rejects a name or value.
+            _ = try SettingsPack(s.libtorrentSettings(stableIPv6: ["2001:db8::1"], openFileLimit: 4096))
+        }
+    }
+}
+
+struct BencodeTests {
+    @Test func roundTrip() throws {
+        let v: BValue = .dict(["a": 1, "b": .list(["x", .int(-3)]), "c": .dict(["d": "e"])])
+        let encoded = Bencode.encode(v)
+        #expect(String(decoding: encoded, as: UTF8.self) == "d1:ai1e1:bl1:xi-3ee1:cd1:d1:eee")
+        #expect(try Bencode.decode(encoded) == v)
+        #expect(throws: (any Error).self) { try Bencode.decode(Data("d1:a".utf8)) }
+    }
+}
+
+struct LibraryStateTests {
+    @Test func groupsAssignAndDelete() {
+        var lib = LibraryState()
+        let tv = lib.ensureGroup(named: "TV", savePath: "/tmp/tv")
+        #expect(lib.ensureGroup(named: "tv") == tv, "case-insensitive reuse")
+        lib.assign(["a", "b"], to: tv)
+        #expect(lib.groupID(of: "a") == tv)
+        lib.deleteGroup(tv)
+        #expect(lib.groupID(of: "a") == nil)
+        #expect(lib.groups.isEmpty)
+    }
+}
+
+@Suite(.serialized)
+struct TransmissionImportTests {
+    /// Builds a Transmission-like data folder around a real single-file torrent.
+    func makeTransmissionFolder(dataPresent: Bool) throws -> (root: URL, transmission: URL, prefs: [String: Any], infoID: String) {
+        let root = try makeTempDir("tr")
+        let media = root.appendingPathComponent("Media/TV", isDirectory: true)
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        let payload = media.appendingPathComponent("Show.S01E01.mkv")
+        try Data((0..<(700 * 1024)).map { UInt8($0 % 251) }).write(to: payload)
+        let tr = root.appendingPathComponent("Transmission", isDirectory: true)
+        for d in ["Torrents", "Resume"] {
+            try FileManager.default.createDirectory(at: tr.appendingPathComponent(d), withIntermediateDirectories: true)
+        }
+        let tmpTorrent = root.appendingPathComponent("x.torrent")
+        try TorrentSession.createTorrent(from: payload, to: tmpTorrent, tracker: nil, pieceSize: 64 * 1024)
+        let info = try TorrentSession.readTorrentInfo(tmpTorrent)
+        try FileManager.default.moveItem(at: tmpTorrent, to: tr.appendingPathComponent("Torrents/\(info.id).torrent"))
+        if !dataPresent { try FileManager.default.removeItem(at: payload) }
+
+        let resume: BValue = .dict([
+            "destination": .bytes(Data(media.path.utf8)),
+            "name": "Show.S01E01.mkv",
+            "added-date": 1_795_711_719, "done-date": 1_795_713_172,
+            "uploaded": 5_644_466_737, "downloaded": 20_227_429_780,
+            "seeding-time-seconds": 854_716, "downloading-time-seconds": 452,
+            "paused": 0,
+            "dnd": .list([0]), "priority": .list([0]),
+            "files": .list(["Show.S01E01.mkv"]),
+            "labels": .list([]),
+            "progress": .dict(["blocks": "all", "pieces": "all"]),
+            "ratio-limit": .dict(["ratio-limit": "3.500000", "ratio-mode": 1]),
+            "idle-limit": .dict(["idle-limit": 45, "idle-mode": 0]),
+        ])
+        try Bencode.encode(resume).write(to: tr.appendingPathComponent("Resume/\(info.id).resume"))
+
+        let transfers: [[String: Any]] = [["TorrentHash": info.id, "GroupValue": 1, "Active": true, "WaitToStart": false]]
+        try PropertyListSerialization.data(fromPropertyList: transfers, format: .binary, options: 0)
+            .write(to: tr.appendingPathComponent("Transfers.plist"))
+
+        let groups: NSArray = [
+            NSMutableDictionary(dictionary: ["Index": 0, "Name": "Seriale", "Color": NSColor.systemRed,
+                                             "UsesCustomDownloadLocation": true, "CustomDownloadLocation": media.path]),
+            NSMutableDictionary(dictionary: ["Index": 1, "Name": "Filme", "Color": NSColor.systemOrange,
+                                             "UsesCustomDownloadLocation": false]),
+        ]
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: groups, requiringSecureCoding: false)
+        let prefs: [String: Any] = ["GroupDicts": archived, "DownloadFolder": media.path, "Queue": true,
+                                    "QueueDownloadNumber": 1, "RatioLimit": 5, "PeersTotal": 3000, "BindPort": 64734]
+        return (root, tr, prefs, info.id)
+    }
+
+    @Test func planReadsGroupsResumeAndPreferences() throws {
+        let f = try makeTransmissionFolder(dataPresent: true)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let plan = try TransmissionImporter.plan(directory: f.transmission, preferences: f.prefs)
+        #expect(plan.warnings.isEmpty, "\(plan.warnings)")
+        #expect(plan.groups.map(\.name) == ["Seriale", "Filme"])
+        #expect(plan.groups[0].downloadPath?.hasSuffix("Media/TV") == true)
+        #expect(plan.groups[0].colorHex.hasPrefix("#"))
+        let item = try #require(plan.items.first)
+        #expect(item.id == f.infoID)
+        #expect(item.isComplete)
+        #expect(item.groupIndex == 1)
+        #expect(item.uploaded == 5_644_466_737)
+        #expect(item.ratioMode == .custom && item.ratioLimit == 3.5)
+        #expect(item.idleMode == .global)
+        #expect(item.filePriorities.isEmpty, "all-normal priorities collapse to default")
+
+        var settings = EngineSettings()
+        plan.preferences.apply(to: &settings)
+        #expect(settings.downloadQueueEnabled && settings.downloadQueueSize == 1)
+        #expect(settings.ratioLimit == 5 && !settings.ratioLimitEnabled)
+        #expect(settings.globalMaxConnections == 3000 && !settings.globalMaxConnectionsEnabled, "limit carried over, still off")
+        #expect(settings.peerPort == 15927, "Transmission's port is not imported")
+    }
+
+    @Test func applySeedsCompleteTorrentsImmediately() throws {
+        let f = try makeTransmissionFolder(dataPresent: true)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let plan = try TransmissionImporter.plan(directory: f.transmission, preferences: f.prefs)
+        let session = try TorrentSession(stateDirectory: f.root.appendingPathComponent("state"), settings: loopbackSettings())
+        defer { session.close() }
+        var library = LibraryState()
+        let report = TransmissionImporter.apply(plan, options: .init(), session: session, library: &library)
+        #expect(report.imported == 1 && report.seedingImmediately == 1 && report.needsCheck == 0)
+        #expect(report.groupsCreated == ["Seriale", "Filme"])
+        let filme = try #require(library.groups.first { $0.name == "Filme" })
+        #expect(library.groupID(of: f.infoID) == filme.id)
+        #expect(library.torrents[f.infoID]?.ratioMode == .custom)
+
+        #expect(waitUntil(timeout: 10) { session.statuses().first?.activity == .seeding })
+        let st = try #require(session.statuses().first)
+        #expect(st.isSeedMode, "no hash check was needed")
+        #expect(st.uploaded == 5_644_466_737)
+        #expect(st.savePath.hasSuffix("Media/TV"))
+
+        // Importing again adds nothing.
+        let again = TransmissionImporter.apply(plan, options: .init(), session: session, library: &library)
+        #expect(again.alreadyPresent == 1 && again.imported == 0)
+    }
+
+    @Test func missingDataFallsBackToHashCheck() throws {
+        let f = try makeTransmissionFolder(dataPresent: false)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let plan = try TransmissionImporter.plan(directory: f.transmission, preferences: f.prefs)
+        let session = try TorrentSession(stateDirectory: f.root.appendingPathComponent("state"), settings: loopbackSettings())
+        defer { session.close() }
+        var library = LibraryState()
+        let report = TransmissionImporter.apply(plan, options: .init(), session: session, library: &library)
+        #expect(report.imported == 1 && report.seedingImmediately == 0 && report.needsCheck == 1)
+    }
+}

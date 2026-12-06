@@ -1,0 +1,295 @@
+import Foundation
+
+public enum EncryptionMode: String, Codable, CaseIterable, Sendable {
+    case enabled, required, disabled
+    public var label: String {
+        switch self {
+        case .enabled: "Allow encrypted and plain connections"
+        case .required: "Require encryption"
+        case .disabled: "Disable encryption"
+        }
+    }
+}
+
+public enum IPv6ListenMode: String, Codable, CaseIterable, Sendable {
+    case stableOnly, allAddresses, disabled
+    public var label: String {
+        switch self {
+        case .stableOnly: "Stable addresses only (recommended)"
+        case .allAddresses: "All addresses, including temporary"
+        case .disabled: "Don't use IPv6"
+        }
+    }
+}
+
+public enum PerformanceProfile: String, Codable, CaseIterable, Sendable {
+    case maximum, balanced
+    public var label: String {
+        switch self {
+        case .maximum: "Maximum throughput"
+        case .balanced: "Balanced (libtorrent defaults)"
+        }
+    }
+}
+
+/// Every user-facing engine preference. Decoding tolerates missing keys so older
+/// settings files keep working when fields are added.
+public struct EngineSettings: Codable, Equatable, Sendable {
+    // Transfers
+    public var defaultSavePath: String = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Downloads").path
+    public var startWhenAdded = true
+
+    // Queue (Transmission-style)
+    public var downloadQueueEnabled = true
+    public var downloadQueueSize = 3
+    public var seedQueueEnabled = false
+    public var seedQueueSize = 10
+    public var ignoreStalledTorrents = true
+    public var stalledMinutes = 30
+    public var maxActiveTorrentsEnabled = false
+    public var maxActiveTorrents = 50
+
+    // Seeding limits (enforced by the app)
+    public var ratioLimitEnabled = false
+    public var ratioLimit = 2.0
+    public var idleLimitEnabled = false
+    public var idleLimitMinutes = 30
+
+    // Bandwidth (KB/s)
+    public var downloadLimitEnabled = false
+    public var downloadLimitKBps = 5000
+    public var uploadLimitEnabled = false
+    public var uploadLimitKBps = 5000
+    public var altSpeedEnabled = false
+    public var altDownloadKBps = 500
+    public var altUploadKBps = 250
+
+    // Connections (all off = unlimited by default)
+    public var globalMaxConnectionsEnabled = false
+    public var globalMaxConnections = 2000
+    public var perTorrentMaxConnectionsEnabled = false
+    public var perTorrentMaxConnections = 200
+    public var globalUploadSlotsEnabled = false
+    public var globalUploadSlots = 40
+    public var perTorrentUploadSlotsEnabled = false
+    public var perTorrentUploadSlots = 10
+
+    // Network
+    public var peerPort = 15927
+    public var portMappingEnabled = true
+    public var ipv6Mode: IPv6ListenMode = .stableOnly
+    public var utpEnabled = true
+    public var dhtEnabled = true
+    public var lsdEnabled = true
+    public var encryption: EncryptionMode = .enabled
+
+    // Diagnostics
+    public var diagnosticsInterface: String?          // nil = follow the default route
+    public var edgeRouterRuleset = "WAN6_IN"
+    public var edgeRouterRuleNumber: Int?
+
+    public var performance: PerformanceProfile = .maximum
+    public var identity: ClientIdentity = .default
+
+    public init() {}
+
+    // MARK: libtorrent mapping
+
+    /// - Parameters:
+    ///   - stableIPv6: current stable global IPv6 addresses to listen on in `.stableOnly` mode.
+    ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
+    public func libtorrentSettings(stableIPv6: [String], openFileLimit: Int) -> [String: String] {
+        var s: [String: String] = [:]
+        func set(_ k: String, _ v: Int) { s[k] = String(v) }
+        func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
+
+        // Identity
+        s.merge(identity.libtorrentSettings) { $1 }
+
+        // Listening
+        s["listen_interfaces"] = listenInterfaces(stableIPv6: stableIPv6)
+        set("enable_upnp", portMappingEnabled)
+        set("enable_natpmp", portMappingEnabled)
+        set("enable_incoming_utp", utpEnabled)
+        set("enable_outgoing_utp", utpEnabled)
+        set("enable_dht", dhtEnabled)
+        set("enable_lsd", lsdEnabled)
+        switch encryption {
+        case .enabled:
+            set("out_enc_policy", 1); set("in_enc_policy", 1); set("allowed_enc_level", 3); set("prefer_rc4", false)
+        case .required:
+            set("out_enc_policy", 0); set("in_enc_policy", 0); set("allowed_enc_level", 3); set("prefer_rc4", true)
+        case .disabled:
+            set("out_enc_policy", 2); set("in_enc_policy", 2); set("allowed_enc_level", 1); set("prefer_rc4", false)
+        }
+
+        // Bandwidth (bytes/s, 0 = unlimited)
+        let down = altSpeedEnabled ? altDownloadKBps : (downloadLimitEnabled ? downloadLimitKBps : 0)
+        let up = altSpeedEnabled ? altUploadKBps : (uploadLimitEnabled ? uploadLimitKBps : 0)
+        set("download_rate_limit", max(0, down) * 1024)
+        set("upload_rate_limit", max(0, up) * 1024)
+        set("rate_limit_ip_overhead", false)
+
+        // Queue. Torrents the user force-starts are not auto-managed and bypass all of this.
+        let unlimited = 100_000
+        set("active_downloads", downloadQueueEnabled ? max(1, downloadQueueSize) : -1)
+        set("active_seeds", seedQueueEnabled ? max(1, seedQueueSize) : -1)
+        set("active_limit", maxActiveTorrentsEnabled ? max(1, maxActiveTorrents) : unlimited)
+        set("dont_count_slow_torrents", ignoreStalledTorrents)
+        set("auto_manage_startup", max(60, stalledMinutes * 60))
+        // Announce every running torrent; libtorrent's defaults (88 DHT / 60 LSD) starve big seedboxes.
+        set("active_tracker_limit", unlimited)
+        set("active_dht_limit", unlimited)
+        set("active_lsd_limit", unlimited)
+
+        // Connections
+        let fdBudget = max(200, openFileLimit * 8 / 10)
+        set("connections_limit", globalMaxConnectionsEnabled ? max(2, min(globalMaxConnections, fdBudget)) : fdBudget)
+        if globalUploadSlotsEnabled {
+            set("choking_algorithm", 0)          // fixed_slots_choker
+            set("unchoke_slots_limit", max(1, globalUploadSlots))
+        } else {
+            set("choking_algorithm", 2)          // rate_based_choker: as many slots as the link can feed
+            set("unchoke_slots_limit", -1)
+        }
+
+        // Performance
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        set("announce_to_all_trackers", true)
+        set("announce_to_all_tiers", true)
+        set("seed_choking_algorithm", 1)        // fastest_upload
+        switch performance {
+        case .maximum:
+            set("connection_speed", 200)
+            set("smooth_connects", false)
+            set("send_buffer_watermark", 8 * 1024 * 1024)
+            set("send_buffer_low_watermark", 1024 * 1024)
+            set("send_buffer_watermark_factor", 150)
+            set("max_queued_disk_bytes", 16 * 1024 * 1024)
+            set("aio_threads", max(4, min(cores * 2, 32)))
+            set("hashing_threads", max(2, min(cores, 16)))
+            set("file_pool_size", min(1000, max(100, openFileLimit / 4)))
+            set("max_out_request_queue", 1500)
+            set("max_allowed_in_request_queue", 2000)
+            set("suggest_mode", 1)              // suggest_read_cache
+            set("close_redundant_connections", true)
+            set("max_peerlist_size", 8000)
+            set("max_paused_peerlist_size", 2000)
+        case .balanced:
+            set("connection_speed", 30)
+            set("smooth_connects", true)
+            set("send_buffer_watermark", 500 * 1024)
+            set("send_buffer_low_watermark", 10 * 1024)
+            set("send_buffer_watermark_factor", 50)
+            set("max_queued_disk_bytes", 1024 * 1024)
+            set("aio_threads", 10)
+            set("hashing_threads", 1)
+            set("file_pool_size", 40)
+            set("max_out_request_queue", 500)
+            set("max_allowed_in_request_queue", 500)
+            set("suggest_mode", 0)
+            set("close_redundant_connections", true)
+            set("max_peerlist_size", 3000)
+            set("max_paused_peerlist_size", 1000)
+        }
+        return s
+    }
+
+    public func listenInterfaces(stableIPv6: [String]) -> String {
+        let port = peerPort
+        var parts = ["0.0.0.0:\(port)"]
+        switch ipv6Mode {
+        case .allAddresses: parts.append("[::]:\(port)")
+        case .stableOnly: parts += stableIPv6.map { "[\($0)]:\(port)" }
+        case .disabled: break
+        }
+        return parts.joined(separator: ",")
+    }
+
+    /// Per-torrent limits applied through the torrent handle (-1 = unlimited).
+    public var perTorrentConnectionLimit: Int { perTorrentMaxConnectionsEnabled ? max(2, perTorrentMaxConnections) : -1 }
+    public var perTorrentUploadSlotLimit: Int { perTorrentUploadSlotsEnabled ? max(1, perTorrentUploadSlots) : -1 }
+
+    // MARK: Codable with defaults
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultSavePath, startWhenAdded
+        case downloadQueueEnabled, downloadQueueSize, seedQueueEnabled, seedQueueSize, ignoreStalledTorrents,
+             stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
+        case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
+        case downloadLimitEnabled, downloadLimitKBps, uploadLimitEnabled, uploadLimitKBps, altSpeedEnabled,
+             altDownloadKBps, altUploadKBps
+        case globalMaxConnectionsEnabled, globalMaxConnections, perTorrentMaxConnectionsEnabled,
+             perTorrentMaxConnections, globalUploadSlotsEnabled, globalUploadSlots, perTorrentUploadSlotsEnabled,
+             perTorrentUploadSlots
+        case peerPort, portMappingEnabled, ipv6Mode, utpEnabled, dhtEnabled, lsdEnabled, encryption
+        case diagnosticsInterface, edgeRouterRuleset, edgeRouterRuleNumber
+        case performance, identity
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = EngineSettings()
+        func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        defaultSavePath = v(.defaultSavePath, d.defaultSavePath)
+        startWhenAdded = v(.startWhenAdded, d.startWhenAdded)
+        downloadQueueEnabled = v(.downloadQueueEnabled, d.downloadQueueEnabled)
+        downloadQueueSize = v(.downloadQueueSize, d.downloadQueueSize)
+        seedQueueEnabled = v(.seedQueueEnabled, d.seedQueueEnabled)
+        seedQueueSize = v(.seedQueueSize, d.seedQueueSize)
+        ignoreStalledTorrents = v(.ignoreStalledTorrents, d.ignoreStalledTorrents)
+        stalledMinutes = v(.stalledMinutes, d.stalledMinutes)
+        maxActiveTorrentsEnabled = v(.maxActiveTorrentsEnabled, d.maxActiveTorrentsEnabled)
+        maxActiveTorrents = v(.maxActiveTorrents, d.maxActiveTorrents)
+        ratioLimitEnabled = v(.ratioLimitEnabled, d.ratioLimitEnabled)
+        ratioLimit = v(.ratioLimit, d.ratioLimit)
+        idleLimitEnabled = v(.idleLimitEnabled, d.idleLimitEnabled)
+        idleLimitMinutes = v(.idleLimitMinutes, d.idleLimitMinutes)
+        downloadLimitEnabled = v(.downloadLimitEnabled, d.downloadLimitEnabled)
+        downloadLimitKBps = v(.downloadLimitKBps, d.downloadLimitKBps)
+        uploadLimitEnabled = v(.uploadLimitEnabled, d.uploadLimitEnabled)
+        uploadLimitKBps = v(.uploadLimitKBps, d.uploadLimitKBps)
+        altSpeedEnabled = v(.altSpeedEnabled, d.altSpeedEnabled)
+        altDownloadKBps = v(.altDownloadKBps, d.altDownloadKBps)
+        altUploadKBps = v(.altUploadKBps, d.altUploadKBps)
+        globalMaxConnectionsEnabled = v(.globalMaxConnectionsEnabled, d.globalMaxConnectionsEnabled)
+        globalMaxConnections = v(.globalMaxConnections, d.globalMaxConnections)
+        perTorrentMaxConnectionsEnabled = v(.perTorrentMaxConnectionsEnabled, d.perTorrentMaxConnectionsEnabled)
+        perTorrentMaxConnections = v(.perTorrentMaxConnections, d.perTorrentMaxConnections)
+        globalUploadSlotsEnabled = v(.globalUploadSlotsEnabled, d.globalUploadSlotsEnabled)
+        globalUploadSlots = v(.globalUploadSlots, d.globalUploadSlots)
+        perTorrentUploadSlotsEnabled = v(.perTorrentUploadSlotsEnabled, d.perTorrentUploadSlotsEnabled)
+        perTorrentUploadSlots = v(.perTorrentUploadSlots, d.perTorrentUploadSlots)
+        peerPort = v(.peerPort, d.peerPort)
+        portMappingEnabled = v(.portMappingEnabled, d.portMappingEnabled)
+        ipv6Mode = v(.ipv6Mode, d.ipv6Mode)
+        utpEnabled = v(.utpEnabled, d.utpEnabled)
+        dhtEnabled = v(.dhtEnabled, d.dhtEnabled)
+        lsdEnabled = v(.lsdEnabled, d.lsdEnabled)
+        encryption = v(.encryption, d.encryption)
+        diagnosticsInterface = v(.diagnosticsInterface, d.diagnosticsInterface)
+        edgeRouterRuleset = v(.edgeRouterRuleset, d.edgeRouterRuleset)
+        edgeRouterRuleNumber = v(.edgeRouterRuleNumber, d.edgeRouterRuleNumber)
+        performance = v(.performance, d.performance)
+        identity = v(.identity, d.identity)
+    }
+}
+
+public enum ProcessLimits {
+    /// Raises the soft open-file limit (GUI apps start at 256, which caps peers at ~200).
+    @discardableResult
+    public static func raiseOpenFileLimit(target: Int = 65_536) -> Int {
+        var rl = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &rl) == 0 else { return 256 }
+        let hard = rl.rlim_max >= rlim_t(Int64.max) ? rlim_t(target) : rl.rlim_max
+        for candidate in [min(rlim_t(target), hard), min(rlim_t(OPEN_MAX), hard)] where candidate > rl.rlim_cur {
+            var next = rl
+            next.rlim_cur = candidate
+            if setrlimit(RLIMIT_NOFILE, &next) == 0 { return Int(candidate) }
+        }
+        return Int(rl.rlim_cur)
+    }
+}

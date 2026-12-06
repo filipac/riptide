@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+@testable import TorrentKit
+
+@Suite(.serialized)
+struct EngineTests {
+    /// Creates a ~6 MB payload directory and a .torrent for it announcing to `tracker`.
+    func makePayload(in dir: URL, tracker: String?) throws -> (data: URL, torrent: URL) {
+        let content = dir.appendingPathComponent("payload", isDirectory: true)
+        try FileManager.default.createDirectory(at: content, withIntermediateDirectories: true)
+        var rng = SystemRandomNumberGenerator()
+        for (name, size) in [("a.bin", 4 * 1024 * 1024 + 123), ("sub/b.bin", 2 * 1024 * 1024)] {
+            let url = content.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((0..<size).map { _ in UInt8.random(in: 0...255, using: &rng) }).write(to: url)
+        }
+        let torrent = dir.appendingPathComponent("payload.torrent")
+        try TorrentSession.createTorrent(from: content, to: torrent, tracker: tracker, pieceSize: 256 * 1024)
+        return (content, torrent)
+    }
+
+    @Test func seedAndLeechOverLoopbackWithSpoofedIdentity() throws {
+        let tracker = try TestTracker()
+        let root = try makeTempDir("swarm")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: tracker.announceURL)
+        let info = try TorrentSession.readTorrentInfo(torrent)
+        #expect(info.name == "payload")
+        #expect(info.fileCount == 2)
+
+        let identity = ClientIdentity.qBittorrent(5, 3, 1)
+        let seeder = try TorrentSession(stateDirectory: root.appendingPathComponent("seeder-state"),
+                                        settings: loopbackSettings(identity: identity))
+        let leecher = try TorrentSession(stateDirectory: root.appendingPathComponent("leecher-state"),
+                                         settings: loopbackSettings(identity: identity))
+        defer { seeder.close(); leecher.close() }
+
+        // Seeder: data already on disk, so the hash check is skipped (seed mode).
+        var seedReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+        seedReq.seedModeIfComplete = true
+        seedReq.startMode = .forced
+        let seeded = try seeder.add(seedReq)
+        #expect(seeded.usedSeedMode)
+        #expect(seeded.id == info.id)
+
+        let downloads = root.appendingPathComponent("downloads", isDirectory: true)
+        var leechReq = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: downloads.path)
+        leechReq.startMode = .queued
+        let leeched = try leecher.add(leechReq)
+        #expect(!leeched.usedSeedMode)
+
+        #expect(waitUntil(timeout: 15) { seeder.listenPort > 0 && leecher.listenPort > 0 })
+        // The tracker introduces them; also connect directly so the test doesn't depend on announce timing.
+        _ = waitUntil(timeout: 3) { tracker.announces.count >= 2 }
+        leecher.connectPeer(leeched.id, ip: "127.0.0.1", port: seeder.listenPort)
+
+        let done = waitUntil(timeout: 60) {
+            _ = seeder.pollEvents(); _ = leecher.pollEvents()
+            return leecher.statuses().first?.isSeeding == true
+        }
+        #expect(done, "leecher should finish: \(String(describing: leecher.statuses().first))")
+
+        for name in ["a.bin", "sub/b.bin"] {
+            let original = try Data(contentsOf: root.appendingPathComponent("payload/\(name)"))
+            let copy = try Data(contentsOf: downloads.appendingPathComponent("payload/\(name)"))
+            #expect(original == copy, "\(name) differs")
+        }
+
+        // What the tracker saw: qBittorrent's user agent and peer-id prefix.
+        let announces = tracker.announces
+        #expect(!announces.isEmpty)
+        for a in announces {
+            #expect(a.userAgent == "qBittorrent/5.3.1")
+            #expect(String(decoding: a.peerID.prefix(8), as: UTF8.self) == "-qB5310-")
+            #expect(a.peerID.count == 20)
+        }
+        // What the other peer saw in the extension handshake.
+        let peerNames = seeder.peers(seeded.id).map(\.client) + leecher.peers(leeched.id).map(\.client)
+        #expect(peerNames.allSatisfy { $0.contains("qBittorrent") }, "peer clients: \(peerNames)")
+    }
+
+    @Test func resumeDataSurvivesRestartAndRemoveDeletesIt() throws {
+        let root = try makeTempDir("resume")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, torrent) = try makePayload(in: root, tracker: nil)
+        let state = root.appendingPathComponent("state")
+
+        var id = ""
+        do {
+            let session = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+            var req = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)
+            req.seedModeIfComplete = true
+            req.startMode = .paused
+            req.uploaded = 12_345
+            id = try session.add(req).id
+            _ = waitUntil(timeout: 5) { _ = session.pollEvents(); return FileManager.default.fileExists(
+                atPath: session.resumeDirectory.appendingPathComponent("\(id).fastresume").path) }
+            session.close()
+        }
+        let reopened = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        let restored = reopened.restoreSavedTorrents()
+        #expect(restored.restored == [id])
+        #expect(restored.failed.isEmpty)
+        let st = try #require(reopened.statuses().first)
+        #expect(st.isPaused && !st.isAutoManaged, "user-paused state is kept")
+        #expect(st.uploaded >= 12_345, "historic upload total is kept")
+
+        // Duplicate adds are reported, not added twice.
+        #expect(try reopened.add(TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.path)).duplicate)
+
+        #expect(reopened.remove(id, deleteFiles: false))
+        #expect(!FileManager.default.fileExists(atPath: reopened.resumeDirectory.appendingPathComponent("\(id).fastresume").path))
+        reopened.close()
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("payload/a.bin").path), "data kept")
+    }
+
+    @Test func queueRespectsDownloadLimitAndForceStartBypassesIt() throws {
+        let root = try makeTempDir("queue")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var settings = loopbackSettings()
+        settings["active_downloads"] = "1"
+        settings["dont_count_slow_torrents"] = "false"
+        settings["auto_manage_interval"] = "1"
+        let session = try TorrentSession(stateDirectory: root.appendingPathComponent("state"), settings: settings)
+        defer { session.close() }
+
+        // Three torrents nobody seeds: with one download slot only one may run.
+        var ids: [String] = []
+        for i in 0..<3 {
+            let dir = root.appendingPathComponent("t\(i)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let (_, torrent) = try makePayload(in: dir, tracker: nil)
+            let req = TorrentSession.AddRequest(source: .torrentFile(torrent), savePath: root.appendingPathComponent("dl\(i)").path)
+            ids.append(try session.add(req).id)
+        }
+        let settled = waitUntil(timeout: 15) {
+            let st = session.statuses()
+            return st.filter { !$0.isPaused }.count == 1 && st.filter { $0.activity == .queued }.count == 2
+        }
+        #expect(settled, "\(session.statuses().map { ($0.activity, $0.isPaused, $0.isAutoManaged) })")
+
+        // Force start the last queued one: now two run.
+        let queued = try #require(session.statuses().first { $0.activity == .queued })
+        session.resume(queued.id, force: true)
+        #expect(waitUntil(timeout: 10) { session.statuses().filter { !$0.isPaused }.count == 2 })
+        #expect(session.statuses().first { $0.id == queued.id }?.isForced == true)
+
+        // Pausing by the user takes it out of the queue entirely.
+        session.pause(ids[0])
+        #expect(waitUntil(timeout: 10) { session.statuses().first { $0.id == ids[0] }?.activity == .paused })
+    }
+}

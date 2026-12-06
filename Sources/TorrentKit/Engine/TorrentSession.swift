@@ -1,0 +1,373 @@
+import CRiptideBridge
+import Foundation
+
+/// Swift face of the libtorrent session. libtorrent's session API is thread-safe
+/// (calls are posted to its network thread), so this type is Sendable.
+public final class TorrentSession: @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let lock = NSLock()
+    private var closed = false
+    public let stateDirectory: URL
+
+    public static var libtorrentVersion: String { String(cString: rt_libtorrent_version()) }
+
+    public init(stateDirectory: URL, settings: [String: String]) throws {
+        self.stateDirectory = stateDirectory
+        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        let pack = try SettingsPack(settings)
+        var err = [CChar](repeating: 0, count: 1024)
+        guard let h = rt_session_create(stateDirectory.path, pack.pointer, &err, err.count) else {
+            throw EngineError.message(cstr(err))
+        }
+        handle = h
+    }
+
+    deinit { close() }
+
+    /// Writes resume data for every torrent and shuts libtorrent down. Blocks (bounded to ~20s).
+    public func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else { return }
+        closed = true
+        rt_session_destroy(handle)
+    }
+
+    public var resumeDirectory: URL { stateDirectory.appendingPathComponent("resume", isDirectory: true) }
+
+    public func apply(settings: [String: String]) throws {
+        let pack = try SettingsPack(settings)
+        rt_session_apply_settings(handle, pack.pointer)
+    }
+
+    public func reopenSockets() { rt_session_reopen_sockets(handle) }
+    public var listenPort: Int { Int(rt_session_listen_port(handle)) }
+    public var isListening: Bool { rt_session_is_listening(handle) }
+    public func requestStats() { rt_session_request_stats(handle) }
+    public func saveResumeData(onlyIfModified: Bool = true) { rt_session_save_resume_data(handle, onlyIfModified) }
+
+    // MARK: Adding
+
+    public struct AddRequest: Sendable {
+        public enum Source: Sendable { case torrentFile(URL), magnet(String), resumeFile(URL) }
+        public var source: Source
+        public var savePath: String
+        public var startMode: StartMode = .queued
+        public var sequential = false
+        public var seedModeIfComplete = false
+        public var uploaded: Int64 = 0
+        public var downloaded: Int64 = 0
+        public var addedDate: Date?
+        public var completedDate: Date?
+        public var seedingSeconds: Int64 = 0
+        public var activeSeconds: Int64 = 0
+        public var filePriorities: [Int] = []
+        public var fileNames: [String?] = []
+
+        public init(source: Source, savePath: String) {
+            self.source = source
+            self.savePath = savePath
+        }
+    }
+
+    public struct AddResult: Sendable, Equatable {
+        public let id: String
+        public let duplicate: Bool
+        public let usedSeedMode: Bool
+    }
+
+    @discardableResult
+    public func add(_ request: AddRequest) throws -> AddResult {
+        var idBuf = [CChar](repeating: 0, count: 64)
+        var err = [CChar](repeating: 0, count: 1024)
+        var seedMode = false
+        var torrentFile: String?
+        var magnet: String?
+        var resume: String?
+        switch request.source {
+        case .torrentFile(let url): torrentFile = url.path
+        case .magnet(let m): magnet = m
+        case .resumeFile(let url): resume = url.path
+        }
+        let priorities = request.filePriorities.map { Int32($0) }
+        let code: Int32 = withOptionalCString(torrentFile) { tf in
+            withOptionalCString(magnet) { mg in
+                withOptionalCString(resume) { rs in
+                    request.savePath.withCString { sp in
+                        withCStringArray(request.fileNames) { names in
+                            priorities.withUnsafeBufferPointer { prio in
+                                var p = rt_add_params()
+                                p.torrent_file = tf
+                                p.magnet_uri = mg
+                                p.resume_file = rs
+                                p.save_path = sp
+                                p.start_mode = request.startMode.rawValue
+                                p.sequential = request.sequential
+                                p.seed_mode_if_complete = request.seedModeIfComplete
+                                p.uploaded = request.uploaded
+                                p.downloaded = request.downloaded
+                                p.added_time = Int64(request.addedDate?.timeIntervalSince1970 ?? 0)
+                                p.completed_time = Int64(request.completedDate?.timeIntervalSince1970 ?? 0)
+                                p.seeding_seconds = request.seedingSeconds
+                                p.active_seconds = request.activeSeconds
+                                p.file_priorities = prio.isEmpty ? nil : prio.baseAddress
+                                p.file_priorities_count = Int32(prio.count)
+                                p.file_names = names
+                                p.file_names_count = Int32(request.fileNames.count)
+                                return rt_session_add_torrent(handle, &p, &idBuf, &seedMode, &err, err.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if code == Int32(RT_ADD_ERROR) { throw EngineError.message(cstr(err)) }
+        return AddResult(id: cstr(idBuf), duplicate: code == Int32(RT_ADD_DUPLICATE), usedSeedMode: seedMode)
+    }
+
+    /// Re-adds every torrent saved in the resume directory. Returns ids and failures.
+    public func restoreSavedTorrents() -> (restored: [String], failed: [(file: String, error: String)]) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: resumeDirectory, includingPropertiesForKeys: nil)) ?? []
+        var restored: [String] = []
+        var failed: [(String, String)] = []
+        for url in files where url.pathExtension == "fastresume" {
+            do {
+                let r = try add(AddRequest(source: .resumeFile(url), savePath: ""))
+                restored.append(r.id)
+            } catch {
+                failed.append((url.lastPathComponent, error.localizedDescription))
+            }
+        }
+        return (restored, failed)
+    }
+
+    // MARK: Status
+
+    public func statuses() -> [TorrentStatus] {
+        let box = Box<[TorrentStatus]>([])
+        withExtendedLifetime(box) {
+            rt_session_get_status(handle, Unmanaged.passUnretained(box).toOpaque()) { ctx, st in
+                guard let ctx, let st else { return }
+                Unmanaged<Box<[TorrentStatus]>>.fromOpaque(ctx).takeUnretainedValue().value.append(TorrentStatus(st.pointee))
+            }
+        }
+        return box.value
+    }
+
+    public func pollEvents() -> [EngineEvent] {
+        let box = Box<[EngineEvent]>([])
+        withExtendedLifetime(box) {
+            rt_session_poll_events(handle, Unmanaged.passUnretained(box).toOpaque()) { ctx, ev in
+                guard let ctx, let ev, let event = EngineEvent(ev.pointee) else { return }
+                Unmanaged<Box<[EngineEvent]>>.fromOpaque(ctx).takeUnretainedValue().value.append(event)
+            }
+        }
+        return box.value
+    }
+
+    // MARK: Actions
+
+    @discardableResult public func pause(_ id: String) -> Bool { rt_torrent_pause(handle, id) }
+    @discardableResult public func resume(_ id: String, force: Bool = false) -> Bool { rt_torrent_resume(handle, id, force) }
+    @discardableResult public func recheck(_ id: String) -> Bool { rt_torrent_recheck(handle, id) }
+    @discardableResult public func reannounce(_ id: String) -> Bool { rt_torrent_reannounce(handle, id) }
+    @discardableResult public func remove(_ id: String, deleteFiles: Bool) -> Bool { rt_torrent_remove(handle, id, deleteFiles) }
+    @discardableResult public func setSequential(_ id: String, _ on: Bool) -> Bool { rt_torrent_set_sequential(handle, id, on) }
+    @discardableResult public func moveStorage(_ id: String, to path: String) -> Bool { rt_torrent_move_storage(handle, id, path) }
+    @discardableResult public func setLimits(_ id: String, downloadBps: Int, uploadBps: Int) -> Bool {
+        rt_torrent_set_limits(handle, id, Int32(clamping: downloadBps), Int32(clamping: uploadBps))
+    }
+    @discardableResult public func setPeerLimits(_ id: String, maxConnections: Int, maxUploads: Int) -> Bool {
+        rt_torrent_set_peer_limits(handle, id, Int32(clamping: maxConnections), Int32(clamping: maxUploads))
+    }
+    @discardableResult public func setFilePriority(_ id: String, file: Int, priority: Int) -> Bool {
+        rt_torrent_set_file_priority(handle, id, Int32(file), Int32(priority))
+    }
+    @discardableResult public func connectPeer(_ id: String, ip: String, port: Int) -> Bool {
+        rt_torrent_connect_peer(handle, id, ip, Int32(port))
+    }
+
+    public enum QueueMove: Int32, Sendable { case up = 0, down, top, bottom }
+    @discardableResult public func moveInQueue(_ id: String, _ move: QueueMove) -> Bool {
+        rt_torrent_queue_move(handle, id, move.rawValue)
+    }
+
+    // MARK: Details
+
+    public func files(_ id: String) -> [TorrentFile] {
+        let box = Box<[TorrentFile]>([])
+        withExtendedLifetime(box) {
+            _ = rt_torrent_get_files(handle, id, Unmanaged.passUnretained(box).toOpaque()) { ctx, f in
+                guard let ctx, let f else { return }
+                let e = f.pointee
+                Unmanaged<Box<[TorrentFile]>>.fromOpaque(ctx).takeUnretainedValue().value.append(
+                    TorrentFile(index: Int(e.index), path: cstr(e.path), size: e.size, downloaded: e.downloaded,
+                                priority: Int(e.priority)))
+            }
+        }
+        return box.value
+    }
+
+    public func trackers(_ id: String) -> [TrackerInfo] {
+        let box = Box<[TrackerInfo]>([])
+        withExtendedLifetime(box) {
+            _ = rt_torrent_get_trackers(handle, id, Unmanaged.passUnretained(box).toOpaque()) { ctx, t in
+                guard let ctx, let t else { return }
+                let e = t.pointee
+                Unmanaged<Box<[TrackerInfo]>>.fromOpaque(ctx).takeUnretainedValue().value.append(
+                    TrackerInfo(url: cstr(e.url), tier: Int(e.tier),
+                                status: TrackerInfo.Status(rawValue: e.status) ?? .notContacted,
+                                message: cstr(e.message), seeds: Int(e.seeds), peers: Int(e.peers),
+                                downloaded: Int(e.downloaded)))
+            }
+        }
+        return box.value
+    }
+
+    public func peers(_ id: String) -> [PeerInfo] {
+        let box = Box<[PeerInfo]>([])
+        withExtendedLifetime(box) {
+            _ = rt_torrent_get_peers(handle, id, Unmanaged.passUnretained(box).toOpaque()) { ctx, p in
+                guard let ctx, let p else { return }
+                let e = p.pointee
+                Unmanaged<Box<[PeerInfo]>>.fromOpaque(ctx).takeUnretainedValue().value.append(
+                    PeerInfo(ip: cstr(e.ip), port: Int(e.port), client: cstr(e.client), progress: Double(e.progress),
+                             downloadRate: Int(e.download_rate), uploadRate: Int(e.upload_rate),
+                             totalDownload: e.total_download, totalUpload: e.total_upload, isSeed: e.is_seed,
+                             isUTP: e.is_utp, isEncrypted: e.is_encrypted, isIncoming: e.is_incoming))
+            }
+        }
+        return box.value
+    }
+
+    // MARK: .torrent files
+
+    public static func readTorrentInfo(_ url: URL) throws -> TorrentFileInfo {
+        let box = Box<TorrentFileInfo?>(nil)
+        var err = [CChar](repeating: 0, count: 1024)
+        let ok = withExtendedLifetime(box) {
+            rt_read_torrent_info(url.path, Unmanaged.passUnretained(box).toOpaque(), { ctx, info in
+                guard let ctx, let info else { return }
+                let i = info.pointee
+                Unmanaged<Box<TorrentFileInfo?>>.fromOpaque(ctx).takeUnretainedValue().value = TorrentFileInfo(
+                    id: cstr(i.id), name: cstr(i.name), totalSize: i.total_size, fileCount: Int(i.num_files),
+                    isPrivate: i.is_private, comment: cstr(i.comment))
+            }, &err, err.count)
+        }
+        guard ok, let info = box.value else { throw EngineError.message(cstr(err)) }
+        return info
+    }
+
+    /// File paths as stored in the .torrent (index order). Pad files are reported with size -1.
+    public static func readTorrentFiles(_ url: URL) throws -> [(path: String, size: Int64)] {
+        let box = Box<[(String, Int64)]>([])
+        var err = [CChar](repeating: 0, count: 1024)
+        let ok = withExtendedLifetime(box) {
+            rt_read_torrent_files(url.path, Unmanaged.passUnretained(box).toOpaque(), { ctx, _, path, size in
+                guard let ctx else { return }
+                Unmanaged<Box<[(String, Int64)]>>.fromOpaque(ctx).takeUnretainedValue().value.append((cstr(path), size))
+            }, &err, err.count)
+        }
+        guard ok else { throw EngineError.message(cstr(err)) }
+        return box.value
+    }
+
+    public static func createTorrent(from source: URL, to output: URL, tracker: String?, pieceSize: Int = 0,
+                                     isPrivate: Bool = false) throws {
+        var err = [CChar](repeating: 0, count: 1024)
+        let ok = withOptionalCString(tracker) { tr in
+            rt_create_torrent(source.path, output.path, tr, Int32(pieceSize), isPrivate, &err, err.count)
+        }
+        if !ok { throw EngineError.message(cstr(err)) }
+    }
+}
+
+// MARK: - Helpers
+
+final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
+func cstr(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
+
+func withOptionalCString<R>(_ s: String?, _ body: (UnsafePointer<CChar>?) throws -> R) rethrows -> R {
+    guard let s else { return try body(nil) }
+    return try s.withCString { try body($0) }
+}
+
+/// Passes `[String?]` as `const char *const *` (nil entries become NULL).
+func withCStringArray<R>(_ strings: [String?], _ body: (UnsafePointer<UnsafePointer<CChar>?>?) throws -> R) rethrows -> R {
+    if strings.isEmpty { return try body(nil) }
+    let copies: [UnsafeMutablePointer<CChar>?] = strings.map { $0.map { strdup($0) } }
+    defer { copies.forEach { free($0) } }
+    let pointers: [UnsafePointer<CChar>?] = copies.map { $0.map { UnsafePointer($0) } }
+    return try pointers.withUnsafeBufferPointer { try body($0.baseAddress) }
+}
+
+final class SettingsPack {
+    let pointer: OpaquePointer
+    init(_ settings: [String: String]) throws {
+        pointer = rt_settings_create()
+        var bad: [String] = []
+        for (k, v) in settings where !rt_settings_set(pointer, k, v) { bad.append("\(k)=\(v)") }
+        if !bad.isEmpty {
+            rt_settings_destroy(pointer)
+            throw EngineError.message("Invalid libtorrent settings: \(bad.sorted().joined(separator: ", "))")
+        }
+    }
+    deinit { rt_settings_destroy(pointer) }
+}
+
+extension TorrentStatus {
+    init(_ s: rt_torrent_status) {
+        self.init(
+            id: cstr(s.id), name: cstr(s.name), savePath: cstr(s.save_path), error: cstr(s.error),
+            currentTracker: cstr(s.current_tracker), rawState: s.state, isPaused: s.paused,
+            isAutoManaged: s.auto_managed, isSequential: s.sequential, hasMetadata: s.has_metadata,
+            isSeeding: s.is_seeding, isFinished: s.is_finished, isMovingStorage: s.moving_storage,
+            isSeedMode: s.seed_mode, progress: Double(s.progress), totalSize: s.total_size,
+            totalWanted: s.total_wanted, totalWantedDone: s.total_wanted_done, totalDone: s.total_done,
+            uploaded: s.all_time_upload, downloaded: s.all_time_download, downloadRate: Int(s.download_rate),
+            uploadRate: Int(s.upload_rate), connectedSeeds: Int(s.num_seeds), connectedPeers: Int(s.num_peers),
+            swarmSeeds: Int(s.list_seeds), swarmPeers: Int(s.list_peers), scrapeComplete: Int(s.num_complete),
+            scrapeIncomplete: Int(s.num_incomplete), addedDate: Date(timeIntervalSince1970: TimeInterval(s.added_time)),
+            completedDate: s.completed_time > 0 ? Date(timeIntervalSince1970: TimeInterval(s.completed_time)) : nil,
+            seedingSeconds: s.seeding_seconds, activeSeconds: s.active_seconds, fileCount: Int(s.num_files),
+            queuePosition: Int(s.queue_position))
+    }
+}
+
+extension EngineEvent {
+    init?(_ e: rt_event) {
+        let id = cstr(e.id)
+        let message = cstr(e.message)
+        let address = cstr(e.address)
+        let socket: SocketKind = e.socket_type == Int32(RT_SOCKET_TCP) ? .tcp : e.socket_type == Int32(RT_SOCKET_UTP) ? .utp : .other
+        let transport: MappingTransport = e.socket_type == Int32(RT_PORTMAP_UPNP) ? .upnp : .natpmp
+        switch e.type {
+        case Int32(RT_EVENT_TORRENT_FINISHED): self = .torrentFinished(id: id)
+        case Int32(RT_EVENT_TORRENT_REMOVED): self = .torrentRemoved(id: id)
+        case Int32(RT_EVENT_METADATA_RECEIVED): self = .metadataReceived(id: id)
+        case Int32(RT_EVENT_TORRENT_ERROR): self = .torrentError(id: id, message: message)
+        case Int32(RT_EVENT_FILE_ERROR): self = .fileError(id: id, message: message)
+        case Int32(RT_EVENT_TRACKER_ERROR): self = .trackerError(id: id, message: message)
+        case Int32(RT_EVENT_LISTEN_SUCCEEDED): self = .listenSucceeded(address: address, port: Int(e.port), socket: socket)
+        case Int32(RT_EVENT_LISTEN_FAILED):
+            self = .listenFailed(address: address, port: Int(e.port), socket: socket, errorCode: Int(e.error_code), message: message)
+        case Int32(RT_EVENT_PORTMAP_SUCCEEDED):
+            let proto: MappingProtocol = e.protocol == Int32(RT_PROTO_TCP) ? .tcp : e.protocol == Int32(RT_PROTO_UDP) ? .udp : .none
+            self = .portMapped(transport: transport, protocol: proto, externalPort: Int(e.external_port), localAddress: address)
+        case Int32(RT_EVENT_PORTMAP_FAILED): self = .portMapFailed(transport: transport, localAddress: address, message: message)
+        case Int32(RT_EVENT_EXTERNAL_IP): self = .externalAddress(address)
+        case Int32(RT_EVENT_STORAGE_MOVED): self = .storageMoved(id: id, path: message)
+        case Int32(RT_EVENT_STORAGE_MOVE_FAILED): self = .storageMoveFailed(id: id, message: message)
+        case Int32(RT_EVENT_SESSION_STATS): self = .sessionStats(dhtNodes: Int(e.value))
+        default: return nil
+        }
+    }
+}
+
+func cstr(_ buffer: [CChar]) -> String {
+    buffer.withUnsafeBufferPointer { $0.baseAddress.map { String(cString: $0) } ?? "" }
+}
