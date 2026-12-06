@@ -521,6 +521,8 @@ final class AppModel {
         let now = Date()
         for t in torrents where t.activity == .seeding {
             if t.uploadRate > 0 || lastUploadActivity[t.id] == nil { lastUploadActivity[t.id] = now }
+            // A tracker's seeding goal (hit-and-run rule) outranks ratio/idle limits.
+            guard features.seedGoals.allowsStopping(t, model: self) else { continue }
             let meta = library.torrents[t.id] ?? TorrentMeta()
             let ratioLimit: Double? = switch meta.ratioMode {
             case .custom: meta.ratioLimit
