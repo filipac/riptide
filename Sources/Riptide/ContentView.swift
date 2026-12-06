@@ -90,6 +90,8 @@ struct ContentView: View {
         }
     }
 
+    /// Separate groups instead of Divider()s: on the glass toolbar (macOS 26+) a Divider renders as an empty
+    /// slot inside the capsule, and each group gets its own capsule anyway.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
@@ -97,14 +99,16 @@ struct ContentView: View {
                 .help("Add .torrent files (⌘O)")
             Button { model.pendingAdd = PendingAdd(entries: []) } label: { Label("Add Magnet", systemImage: "link.badge.plus") }
                 .help("Add a magnet link (⌘U)")
-            Divider()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Button { model.start(model.selection) } label: { Label("Start", systemImage: "play.fill") }
                 .disabled(model.selection.isEmpty)
             Button { model.pause(model.selection) } label: { Label("Pause", systemImage: "pause.fill") }
                 .disabled(model.selection.isEmpty)
             Button { confirmRemove = (model.selection, false) } label: { Label("Remove", systemImage: "trash") }
                 .disabled(model.selection.isEmpty)
-            Divider()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Picker("View", selection: $listMode) {
                 Label("Compact", systemImage: "list.bullet").tag(ListMode.compact)
                 Label("Detailed", systemImage: "rectangle.grid.1x2").tag(ListMode.detailed)
@@ -113,7 +117,8 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .help("Compact table, detailed rows or cards (⌘1 / ⌘2 / ⌘3)")
             if listMode != .compact { sortMenu }
-            Divider()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Toggle(isOn: Binding(get: { model.settings.altSpeedEnabled }, set: { model.settings.altSpeedEnabled = $0 })) {
                 Label("Speed Limit", systemImage: "tortoise")
             }
@@ -123,6 +128,7 @@ struct ContentView: View {
             }
             .help("While something downloads, cap uploads at \(model.settings.prioritizedUploadKBps) KB/s (⌥⌘D)")
             Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
+                .help("Show or hide the inspector")
         }
     }
 
