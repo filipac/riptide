@@ -209,6 +209,7 @@ final class AppModel {
     }
 
     func shutdown() {
+        log("Shutting down (\(torrents.count) torrents, saving resume data)")
         timer?.invalidate()
         applyTask?.cancel()
         flushPendingSettings()
