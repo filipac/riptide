@@ -60,6 +60,17 @@ struct PadContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .overlay(alignment: .top) {
+            if let toast = model.toast {
+                Label(toast, systemImage: "checkmark.circle.fill")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.3), value: model.toast)
         .sheet(item: $model.pendingAdd) { PadAddSheet(pending: $0) }
         .sheet(isPresented: $showingSettings) { PadSettings() }
         .alert("Riptide", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -103,6 +114,7 @@ private struct TorrentList: View {
                         if let magnet = model.magnet(t.id) {
                             Button("Copy Magnet Link", systemImage: "link") { UIPasteboard.general.string = magnet }
                         }
+                        SendToMenu(ids: [t.id])
                         Button("Remove…", systemImage: "trash", role: .destructive) { confirmRemove = t.id }
                     }
             }
@@ -229,6 +241,7 @@ private struct TorrentDetail: View {
                     } else {
                         Button { model.pause(id) } label: { Label("Pause", systemImage: "pause.fill") }
                     }
+                    SendToMenu(ids: [id])
                     Button {
                         // Opens the Files app at the torrent's folder.
                         if let url = URL(string: "shareddocuments://" + t.savePath) { UIApplication.shared.open(url) }
@@ -351,6 +364,8 @@ private struct PadAddSheet: View {
     let pending: PadPendingAdd
     @State private var start = true
     @State private var pickingFolder = false
+    /// nil: this iPad; else a Mac to send these to instead.
+    @State private var target: String?
     @State private var skipped: [UUID: Set<Int>] = [:]
 
     var body: some View {
@@ -380,6 +395,16 @@ private struct PadAddSheet: View {
                         }
                     }
                 }
+                if !model.sharing.devices.isEmpty {
+                    Section {
+                        Picker("Download on", selection: $target) {
+                            Label("This iPad", systemImage: "ipad").tag(String?.none)
+                            ForEach(model.sharing.devices) { d in Label(d.name, systemImage: "laptopcomputer").tag(String?.some(d.id)) }
+                        }
+                    } footer: {
+                        if let target { Text("\(target) shows its own Add sheet to choose the folder and files.") }
+                    }
+                }
                 Section {
                     Toggle("Start downloading", isOn: $start)
                     LabeledContent("Saves to") {
@@ -398,8 +423,20 @@ private struct PadAddSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        model.add(pending, start: start, skipped: skipped)
+                    Button(target.map { "Send to \($0)" } ?? "Add") {
+                        if let target, let device = model.sharing.devices.first(where: { $0.id == target }) {
+                            var files: [(name: String, url: URL)] = []
+                            var magnets: [String] = []
+                            for e in pending.entries {
+                                switch e.source {
+                                case .file(let url): files.append((e.name, url))
+                                case .magnet(let link): magnets.append(link)
+                                }
+                            }
+                            model.sharing.send(files: files, magnets: magnets, to: device)
+                        } else {
+                            model.add(pending, start: start, skipped: skipped)
+                        }
                         dismiss()
                     }
                 }
@@ -475,5 +512,26 @@ private struct PadSettings: View {
                 if case .success(let url) = result { model.chooseDownloadFolder(url) }
             }
         }
+    }
+}
+
+/// "Send to ▸ Mac": the other devices running Riptide on this network.
+struct SendToMenu: View {
+    @Environment(PadModel.self) private var model
+    let ids: [String]
+    var body: some View {
+        let sharing = model.sharing
+        Menu {
+            if sharing.devices.isEmpty {
+                Text("No Mac running Riptide found")
+            } else {
+                ForEach(sharing.devices) { d in
+                    Button(d.name, systemImage: "laptopcomputer") { sharing.send(ids, to: d) }
+                }
+            }
+        } label: {
+            if sharing.sending != nil { ProgressView() } else { Label("Send to", systemImage: "laptopcomputer.and.arrow.down") }
+        }
+        .disabled(sharing.sending != nil)
     }
 }

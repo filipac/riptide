@@ -9,7 +9,16 @@ import TorrentKit
 @MainActor
 @Observable
 final class PadSharing {
+    struct Device: Identifiable, Hashable {
+        let id: String  // Bonjour service name: the Mac's computer name
+        var name: String { id }
+        let endpoint: NWEndpoint
+    }
+
     private(set) var status = "Off"
+    /// Macs (and other iPads) running Riptide on this network.
+    private(set) var devices: [Device] = []
+    private(set) var sending: String?
     var receiveEnabled = UserDefaults.standard.object(forKey: "sharingReceive") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(receiveEnabled, forKey: "sharingReceive")
@@ -26,6 +35,7 @@ final class PadSharing {
 
     @ObservationIgnored private weak var model: PadModel?
     @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private let queue = DispatchQueue(label: "app.riptide.pad.sharing")
     let instanceID: String = {
         let key = "sharingInstanceID"
@@ -38,6 +48,94 @@ final class PadSharing {
     func start(model: PadModel) {
         self.model = model
         if receiveEnabled { startListener() }
+        startBrowser()
+    }
+
+    private func startBrowser() {
+        guard browser == nil else { return }
+        let b = NWBrowser(for: .bonjourWithTXTRecord(type: ShareMessage.serviceType, domain: nil), using: .tcp)
+        let own = instanceID
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            var seen = Set<String>()
+            var found: [Device] = []
+            for r in results {
+                guard case .service(let name, _, _, _) = r.endpoint else { continue }
+                if case .bonjour(let txt) = r.metadata, txt["id"] == own { continue }
+                if seen.insert(name).inserted { found.append(Device(id: name, endpoint: r.endpoint)) }
+            }
+            found.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            Task { @MainActor in self?.devices = found }
+        }
+        b.start(queue: queue)
+        browser = b
+    }
+
+    // MARK: Sending
+
+    /// Torrents in the list: their .torrent files plus this iPad's address, so the Mac copies from it.
+    func send(_ ids: [String], to device: Device) {
+        guard let model, let session = model.session else { return }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var items: [ShareMessage.Item] = []
+        var skipped: [String] = []
+        for id in ids {
+            let name = model.status(id)?.name ?? id
+            let url = tmp.appendingPathComponent("\(id).torrent")
+            do {
+                try session.saveTorrentFile(id, to: url)
+                items.append(.init(name: name, torrent: try Data(contentsOf: url)))
+            } catch {
+                skipped.append("\(name) (\(error.localizedDescription))")
+            }
+        }
+        deliver(items, peers: localPeerAddresses(), skipped: skipped, to: device)
+    }
+
+    /// From the Add sheet ("Download on ▸ a Mac"): torrents this iPad doesn't have.
+    func send(files: [(name: String, url: URL)], magnets: [String], to device: Device) {
+        var items: [ShareMessage.Item] = []
+        for f in files { if let data = try? Data(contentsOf: f.url) { items.append(.init(name: f.name, torrent: data)) } }
+        for link in magnets {
+            let name = URLComponents(string: link)?.queryItems?.first { $0.name == "dn" }?.value ?? "Magnet link"
+            items.append(.init(name: name, magnet: link))
+        }
+        deliver(items, peers: [], skipped: [], to: device)
+    }
+
+    /// Where the Mac can reach this iPad's peer port (Wi-Fi IPv4 first).
+    private func localPeerAddresses() -> [String] {
+        guard let model else { return [] }
+        let port = String(model.settings.peerPort)
+        let addresses = NetworkInspector.snapshot().addresses.filter { $0.interface == "en0" }
+        let v4 = addresses.filter(\.isUsableIPv4).map { "\($0.address):\(port)" }
+        let v6 = addresses.filter(\.isGlobalIPv6).map { "[\($0.address)]:\(port)" }
+        return v4.isEmpty ? Array(v6.prefix(1)) : v4
+    }
+
+    private func deliver(_ items: [ShareMessage.Item], peers: [String], skipped: [String], to device: Device) {
+        guard let model, sending == nil else { return }
+        guard !items.isEmpty else {
+            model.errorMessage = "Nothing to send: \(skipped.joined(separator: "; "))."
+            return
+        }
+        let message = ShareMessage(from: deviceName, instance: instanceID, peers: peers, torrents: items)
+        sending = device.name
+        let queue = queue
+        Task {
+            let result = await ShareTransport.deliver(message, to: device.endpoint, queue: queue)
+            sending = nil
+            switch result {
+            case .success(let reply) where reply.error == nil:
+                model.showToast("Sent to \(device.name)")
+                if !skipped.isEmpty { model.errorMessage = "Sent to \(device.name), except: \(skipped.joined(separator: "; "))." }
+            case .success(let reply):
+                model.errorMessage = "\(device.name) didn't accept it: \(reply.error ?? "unknown error")"
+            case .failure(let error):
+                model.errorMessage = "Couldn't send to \(device.name): \(error.localizedDescription)"
+            }
+        }
     }
 
     private func startListener() {

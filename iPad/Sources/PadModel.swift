@@ -62,6 +62,19 @@ final class PadModel: SwarmMapSource {
     var detailTab: DetailTab = .files
     var pendingAdd: PadPendingAdd?
     var errorMessage: String?
+    /// A short confirmation that fades by itself (no OK button for a success).
+    private(set) var toast: String?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+
+    func showToast(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
     var settings: EngineSettings {
         didSet { if settings != oldValue { settingsChanged() } }
     }
