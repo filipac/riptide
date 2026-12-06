@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()
         terminationSignal = source
+        // Running from Downloads (e.g. after AirDrop)? Offer to move to /Applications, once the UI is up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { MoveToApplications.offerIfNeeded() } }
         AppearanceMode.applySaved()
         // Torrent files and magnet links are delivered through application(_:open:).
         // Show the Dock icon only while a window is open (menu bar mode); re-evaluate as windows come and go.

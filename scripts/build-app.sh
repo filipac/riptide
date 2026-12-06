@@ -160,7 +160,7 @@ fi
 # --- Other Macs over SSH (Remote Login on, key-based login) ---
 # Copied with rsync, so the app isn't quarantined and Gatekeeper doesn't ask (AirDrop marks it as downloaded).
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-for host in "${REMOTES[@]}"; do
+for host in ${REMOTES[@]+"${REMOTES[@]}"}; do  # bash 3.2 + set -u: an empty array counts as unbound
   echo "Installing on ${host}…"
   if ! ssh -o BatchMode=yes -o ConnectTimeout=8 "${host}" true 2>/dev/null; then
     echo "Can't log in to ${host} over SSH. On that Mac: System Settings ▸ General ▸ Sharing ▸ Remote Login;" >&2
