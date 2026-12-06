@@ -58,6 +58,20 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   (+ empty `handshake_client_version` so the UA is used in the handshake, like real qBittorrent). Verified by
   `EngineTests.seedAndLeechOverLoopbackWithSpoofedIdentity` (tracker sees `qBittorrent/5.3.1` and `-qB5310-`).
 - **Torrent id** = hex of `info_hashes.get_best()` (v1 SHA-1 for v1/hybrid torrents) — matches Transmission's hashes.
+- **Announces** use qBittorrent's defaults: `announce_to_all_trackers = false`, `announce_to_all_tiers = true`.
+  The owner's private trackers list mirrors in one tier (FileList: filelist.io + thefl.org; SpeedApp: 3 domains);
+  announcing to all of them hit the same tracker 2–3× per interval.
+- **Network interface** (`EngineSettings.networkInterface`): nil = automatic = default-route interface only (default),
+  `"*"` = all interfaces, or a BSD name. `listenInterfaces(snapshot:)` emits literal addresses (IPv4 of the interface +
+  stable IPv6), re-evaluated by `AppModel.networkChanged` on every address change. Binding everything (`0.0.0.0`)
+  made libtorrent announce from loopback and Wi-Fi too ("No route to host", duplicate announces). Diagnostics test
+  the same interface.
+- **Trackers tab** shows the result per local address (`rt_tracker_entry.endpoints`); an address that can't reach the
+  tracker (e.g. IPv6 socket, IPv4-only tracker) is "skipped", not an error.
+- **Table rows** (`TorrentRow`) carry only visible values, rounded, so unchanged torrents compare equal. Rebuilding
+  rows from full statuses changed ~all 74 rows every second and made the list flicker while scrolling
+  (`RIPTIDE_DEBUG_ROWS=1` logs row churn). Progress bars are drawn in SwiftUI (`ProgressBar`), not NSProgressIndicator.
+- **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;
   Force Start → not auto-managed + resumed. Seed queue off by default (`active_seeds = -1`), so everything seeds.
   `active_tracker/dht/lsd_limit` raised so every torrent announces.
@@ -90,11 +104,11 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 
 ## Owner's environment (relevant for testing)
 
+Imported on 2026-12-06: all 74 Transmission torrents (73 FileList, 1 SpeedApp), seeding from Riptide.
 Mac behind a Ubiquiti EdgeRouter X, dual-stack. Ethernet `en8` (USB 2.5G LAN, default route), Wi-Fi `en0`. Peer port
 15927. `WAN6_IN` allows TCP+UDP 15927 to the stable Ethernet IPv6. Router does NAT-PMP + UPnP. qBittorrent is installed
-(also uses 15927). Transmission (macOS app) is running with 74 complete torrents in groups "Seriale" (~/Media/TV) and
-"Filme" (~/Media/Movies). **The real import has not been run** — it is the owner's call (their trackers will see the
-qBittorrent identity). Wi-Fi gets a new stable IPv6 + IPv4 after reconnecting.
+(also uses 15927). Transmission (macOS app) held the 74 torrents in groups "Seriale" (~/Media/TV) and "Filme"
+(~/Media/Movies). Wi-Fi gets a new stable IPv6 + IPv4 after reconnecting.
 
 ## Verification hooks
 
@@ -107,7 +121,7 @@ qBittorrent identity). Wi-Fi gets a new stable IPv6 + IPv4 after reconnecting.
 
 ## Verified end to end on the owner's Mac (2026-12-06)
 
-Launch + listen on 15927 (stable IPv6 only, IPv4 per interface); NAT-PMP/UPnP mapping 15927→en8 LAN address;
+Launch + listen on 15927 (default-route interface: Ethernet IPv4 + stable IPv6); NAT-PMP/UPnP mapping 15927→en8 LAN address;
 external TCP reachable on IPv4 and on the stable Ethernet IPv6; temporary IPv6 listening locally but blocked by the
 firewall (in all-addresses mode); startup while qBittorrent holds 15927 → banner names qBittorrent (pid), external
 success attributed to qBittorrent, then Retry after quitting it → recovered; status after app restarts; Wi-Fi
