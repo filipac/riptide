@@ -94,6 +94,10 @@ enum SidebarItem: Hashable {
     case tracker(String)
     /// A filter contributed by a feature module (`AppFeature.sidebarFilter`).
     case feature(String)
+    /// A TV show, one of its seasons, or a movie collection detected from names (`MediaCatalog`).
+    case show(String)
+    case season(String, Int)
+    case collection(String)
 }
 
 /// One table row: only what the table shows, rounded to what's visible. Rows whose visible
@@ -224,6 +228,9 @@ final class AppModel {
     // Engine state
     private(set) var session: TorrentSession?
     private(set) var torrents: [TorrentStatus] = []
+    /// TV shows and movie collections detected from torrent names; rebuilt only when names change.
+    private(set) var catalog = MediaCatalog.empty
+    @ObservationIgnored private var catalogSignature = 0
     /// Lifetime counters when each torrent was first seen this run; the difference is "this session"
     /// (libtorrent's own session counters reset whenever a torrent is paused).
     @ObservationIgnored private var sessionBaseline: [String: (up: Int64, down: Int64)] = [:]
@@ -453,6 +460,13 @@ final class AppModel {
         if debugRowChurn { measureRowChurn(old: torrents, new: sorted) }
         let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
         torrents = sorted
+        var names = Hasher()
+        for t in sorted { names.combine(t.id); names.combine(t.name) }
+        let signature = names.finalize()
+        if signature != catalogSignature {
+            catalogSignature = signature
+            catalog = MediaCatalog(names: Dictionary(uniqueKeysWithValues: sorted.map { ($0.id, $0.name) }))
+        }
         for t in sorted where sessionBaseline[t.id] == nil { sessionBaseline[t.id] = (t.uploaded, t.downloaded) }
         if sessionBaseline.count > sorted.count {  // removed torrents start over if added again
             let ids = Set(sorted.map(\.id))
@@ -629,6 +643,10 @@ final class AppModel {
             case .ungrouped: if library.groupID(of: t.id) != nil { return false }
             case .tracker(let host): if !features.trackers.matches(t, host: host, model: self) { return false }
             case .feature(let key): if !features.matches(key, t, model: self) { return false }
+            case .show(let key): if catalog.show(key)?.torrentIDs.contains(t.id) != true { return false }
+            case .season(let key, let number):
+                if catalog.show(key)?.seasons.first(where: { $0.number == number })?.torrentIDs.contains(t.id) != true { return false }
+            case .collection(let key): if catalog.collection(key)?.torrentIDs.contains(t.id) != true { return false }
             case nil: break
             }
             return true

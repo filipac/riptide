@@ -167,6 +167,11 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   keeps each torrent's lifetime counters at first sight (`sessionBaseline`) because libtorrent's session counters
   reset on pause. Compact table has `TableColumnCustomization` (header right-click hides/shows, drag reorders,
   JSON in the `tableColumns` default); Session Download/Upload columns are hidden by default.
+- **TV shows / movie collections** (`TorrentKit/Features/Media/MediaCatalog.swift`, `Features/Media/MediaSidebar.swift`):
+  `ReleaseInfo.parse` reads scene names (season markers → show + seasons; else title up to the release year or first
+  quality tag; neither → not media). Movies group by the shortest *specific* shared title prefix (two real words, a
+  whole title, or one ≥5-letter word shared by ≥3), named by the members' common prefix. `AppModel.catalog` is
+  rebuilt only when the id/name set changes; sidebar items `.show`, `.season`, `.collection`.
 - **Main window**: the inspector starts hidden (`showInspector = false`); toolbar actions are separate
   `ToolbarItemGroup`s (a `Divider` in a toolbar renders as an empty slot on the glass toolbar).
 - **Queueing** = libtorrent auto-management. Start → auto-managed (queue decides); Pause → not auto-managed + paused;

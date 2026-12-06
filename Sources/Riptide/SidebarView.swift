@@ -69,6 +69,7 @@ struct SidebarView: View {
                         .help("New group")
                 }
             }
+            MediaSidebarSections()
             TrackerSidebarSection()
         }
         .listStyle(.sidebar)
