@@ -56,6 +56,7 @@ struct RiptideApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        AppearanceMode.applySaved()
         // Torrent files and magnet links are delivered through application(_:open:).
         // Show the Dock icon only while a window is open (menu bar mode); re-evaluate as windows come and go.
         // Mini mode survives a relaunch: swap the main window for the mini window once SwiftUI has opened it.
