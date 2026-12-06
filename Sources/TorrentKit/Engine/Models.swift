@@ -120,6 +120,12 @@ public struct TorrentStatus: Identifiable, Sendable, Hashable {
         paused || nothingLeft ? 0 : raw
     }
 
+    /// Finished downloading at or after `date` (imported torrents keep their original finish date).
+    public func completed(since date: Date) -> Bool {
+        guard let completedDate, remaining == 0 else { return false }
+        return completedDate >= date
+    }
+
     /// Bytes still needed for the selected files.
     public var remaining: Int64 { max(0, totalWanted - totalWantedDone) }
 

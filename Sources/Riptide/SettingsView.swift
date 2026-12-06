@@ -153,6 +153,15 @@ private struct TransferSettings: View {
                               value: $model.settings.idleLimitMinutes, suffix: "minutes")
                 Text("Torrents can override these in the inspector.").font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Recently Downloaded shows", selection: $model.settings.recentDownloadsHours) {
+                    ForEach(RecentWindow.choices, id: \.self) { Text("the last " + RecentWindow.label($0)).tag($0) }
+                }
+            } header: {
+                Text("Sidebar")
+            } footer: {
+                Text("Torrents that finished downloading in that window. Torrents imported from Transmission keep their original finish date.")
+            }
         }
         .formStyle(.grouped)
     }
@@ -456,5 +465,20 @@ struct RouterChangeSheet: View {
         }
         .padding(20)
         .frame(width: 600)
+    }
+}
+
+/// Choices for the "Recently Downloaded" window, in hours.
+enum RecentWindow {
+    static let choices = [6, 12, 24, 48, 72, 168, 336, 720]
+    static func label(_ hours: Int) -> String {
+        switch hours {
+        case ..<24: "\(hours) hours"
+        case 24: "24 hours"
+        case 168: "week"
+        case 336: "2 weeks"
+        case 720: "30 days"
+        default: hours % 24 == 0 ? "\(hours / 24) days" : "\(hours) hours"
+        }
     }
 }

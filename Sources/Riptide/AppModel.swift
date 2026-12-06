@@ -22,7 +22,7 @@ final class LogFile {
 }
 
 enum StatusFilter: String, CaseIterable, Hashable {
-    case all, active, downloading, seeding, completed, paused, queued, checking, errors, trackerErrors
+    case all, active, recent, downloading, seeding, completed, paused, queued, checking, errors, trackerErrors
 
     var label: String {
         switch self {
@@ -35,6 +35,7 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .active: "Active"
         case .checking: "Checking"
         case .errors: "Errors"
+        case .recent: "Recently Downloaded"
         case .trackerErrors: "Tracker errors"
         }
     }
@@ -50,13 +51,15 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .active: "bolt.horizontal.circle"
         case .checking: "magnifyingglass.circle"
         case .errors: "exclamationmark.triangle"
+        case .recent: "clock.arrow.circlepath"
         case .trackerErrors: "antenna.radiowaves.left.and.right.slash"
         }
     }
 
     /// `recentlyActive`: torrents that moved data in the last few seconds; `trackerErrors`: torrents
     /// whose last announce was rejected (both tracked by AppModel from engine events).
-    func matches(_ t: TorrentStatus, recentlyActive: Set<String> = [], trackerErrors: Set<String> = []) -> Bool {
+    func matches(_ t: TorrentStatus, recentlyActive: Set<String> = [], trackerErrors: Set<String> = [],
+                 recentSince: Date = .distantFuture) -> Bool {
         switch self {
         case .all: true
         case .downloading: t.activity == .downloading || t.activity == .downloadingMetadata
@@ -68,6 +71,7 @@ enum StatusFilter: String, CaseIterable, Hashable {
         case .checking: t.activity == .checking
         case .errors: t.activity == .error
         case .trackerErrors: trackerErrors.contains(t.id)
+        case .recent: t.completed(since: recentSince)
         }
     }
 }
@@ -109,6 +113,7 @@ struct TorrentRow: Identifiable, Hashable {
     let trackerError: String
     let isComplete: Bool
     let uploaded: Int64           // rounded to 1 MB
+    let completed: Date           // .distantPast when not finished, for sorting
 
     var stateLabel: String { statusText }
 
@@ -130,6 +135,7 @@ struct TorrentRow: Identifiable, Hashable {
         self.trackerError = trackerError ?? ""
         isComplete = t.hasMetadata && t.remaining == 0
         uploaded = t.uploaded / 1_048_576 * 1_048_576
+        completed = t.remaining == 0 ? (t.completedDate ?? .distantPast) : .distantPast
         downloadRate = t.downloadRate / 1024 * 1024
         uploadRate = t.uploadRate / 1024 * 1024
         eta = t.eta ?? Int.max
@@ -569,7 +575,8 @@ final class AppModel {
         let filtered = torrents.filter { t in
             switch sidebarSelection {
             case .status(let f):
-                if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys)) { return false }
+                if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys),
+                              recentSince: recentSince) { return false }
             case .group(let g): if library.groupID(of: t.id) != g { return false }
             case .ungrouped: if library.groupID(of: t.id) != nil { return false }
             case .tracker(let host): if !features.trackers.matches(t, host: host, model: self) { return false }
@@ -591,8 +598,12 @@ final class AppModel {
     func count(_ filter: StatusFilter) -> Int {
         let active = transferring
         let failing = Set(trackerErrors.keys)
-        return torrents.lazy.filter { filter.matches($0, recentlyActive: active, trackerErrors: failing) }.count
+        let since = recentSince
+        return torrents.lazy.filter { filter.matches($0, recentlyActive: active, trackerErrors: failing, recentSince: since) }.count
     }
+
+    /// Start of the "Recently Downloaded" window (Settings ▸ Transfers).
+    var recentSince: Date { Date().addingTimeInterval(-Double(max(1, settings.recentDownloadsHours)) * 3600) }
 
     /// Torrents uploading or downloading now, held for a few seconds after traffic stops so the
     /// Active list doesn't flap as rates dip to zero between pieces.

@@ -335,3 +335,16 @@ struct ShownRateTests {
         #expect(TorrentStatus.shownRate(157_000, paused: false, nothingLeft: false) == 157_000, "still downloading")
     }
 }
+
+struct RecentDownloadsTests {
+    @Test func completedSinceUsesFinishDateAndRequiresCompletion() {
+        let now = Date()
+        let recent = TorrentStatus(id: "a", name: "A", totalWanted: 10, totalWantedDone: 10, completedDate: now.addingTimeInterval(-3600))
+        let old = TorrentStatus(id: "b", name: "B", totalWanted: 10, totalWantedDone: 10, completedDate: now.addingTimeInterval(-86400 * 3))
+        let unfinished = TorrentStatus(id: "c", name: "C", totalWanted: 10, totalWantedDone: 5, completedDate: now)
+        let since = now.addingTimeInterval(-86400)
+        #expect(recent.completed(since: since))
+        #expect(!old.completed(since: since))
+        #expect(!unfinished.completed(since: since))
+    }
+}

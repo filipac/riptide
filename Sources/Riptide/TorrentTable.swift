@@ -68,6 +68,11 @@ struct TorrentTable: View {
             .width(min: 24, ideal: 32)
             TableColumn("Added", sortUsing: SortKey.added.natural) { Text($0.added, format: .dateTime.year().month().day()).monospacedDigit() }
                 .width(min: 70, ideal: 90)
+            TableColumn("Completed", sortUsing: SortKey.completed.natural) { row in
+                Text(row.completed == .distantPast ? "" : row.completed.formatted(date: .numeric, time: .shortened))
+                    .monospacedDigit()
+            }
+            .width(min: 80, ideal: 120)
             }
         } rows: {
             ForEach(model.rows) { row in

@@ -39,6 +39,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public var defaultSavePath: String = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Downloads").path
     public var startWhenAdded = true
+    /// Sidebar "Recently Downloaded": torrents finished within this many hours.
+    public var recentDownloadsHours = 24
 
     // Queue (Transmission-style)
     public var downloadQueueEnabled = true
@@ -259,7 +261,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     // MARK: Codable with defaults
 
     private enum CodingKeys: String, CodingKey {
-        case defaultSavePath, startWhenAdded
+        case defaultSavePath, startWhenAdded, recentDownloadsHours
         case downloadQueueEnabled, downloadQueueSize, seedQueueEnabled, seedQueueSize, ignoreStalledTorrents,
              stalledMinutes, maxActiveTorrentsEnabled, maxActiveTorrents
         case ratioLimitEnabled, ratioLimit, idleLimitEnabled, idleLimitMinutes
@@ -281,6 +283,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         }
         defaultSavePath = v(.defaultSavePath, d.defaultSavePath)
         startWhenAdded = v(.startWhenAdded, d.startWhenAdded)
+        recentDownloadsHours = v(.recentDownloadsHours, d.recentDownloadsHours)
         downloadQueueEnabled = v(.downloadQueueEnabled, d.downloadQueueEnabled)
         downloadQueueSize = v(.downloadQueueSize, d.downloadQueueSize)
         seedQueueEnabled = v(.seedQueueEnabled, d.seedQueueEnabled)

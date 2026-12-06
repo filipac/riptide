@@ -9,11 +9,11 @@ enum ListMode: String, CaseIterable {
 /// Sort choices for the detailed list (it has no column headers). Shares `model.sortOrder` with the table.
 enum SortKey: String, CaseIterable, Identifiable {
     // Every sortable column of the compact table, so a column click can be remembered too.
-    case added, name, size, progress, status, upload, download, ratio, uploaded, seeds, peers, eta, group, queue
+    case added, name, size, progress, status, upload, download, ratio, uploaded, seeds, peers, eta, group, queue, completed
     var id: String { rawValue }
 
     /// Keys offered in the Sort menu (detailed and grid modes).
-    static let menuCases: [SortKey] = [.added, .name, .size, .progress, .status, .upload, .download, .ratio, .uploaded, .seeds]
+    static let menuCases: [SortKey] = [.added, .completed, .name, .size, .progress, .status, .upload, .download, .ratio, .uploaded, .seeds]
 
     var label: String {
         switch self {
@@ -31,6 +31,7 @@ enum SortKey: String, CaseIterable, Identifiable {
         case .eta: "ETA"
         case .group: "Group"
         case .queue: "Queue Position"
+        case .completed: "Date Completed"
         }
     }
 
@@ -50,6 +51,7 @@ enum SortKey: String, CaseIterable, Identifiable {
         case .eta: KeyPathComparator(\TorrentRow.eta, order: order)
         case .group: KeyPathComparator(\TorrentRow.groupName, order: order)
         case .queue: KeyPathComparator(\TorrentRow.queuePosition, order: order)
+        case .completed: KeyPathComparator(\TorrentRow.completed, order: order)
         }
     }
 
@@ -175,7 +177,11 @@ struct DetailedTorrentRow: View {
         if row.swarmSeeds >= 0 { peers += " · swarm \(row.swarmSeeds) seeds / \(max(row.swarmPeers, 0)) leechers" }
         parts.append(peers)
         if row.eta != Int.max { parts.append("ETA \(Fmt.eta(row.eta))") }
-        parts.append("added \(row.added.formatted(date: .abbreviated, time: .omitted))")
+        if row.completed != .distantPast {
+            parts.append("completed \(row.completed.formatted(date: .abbreviated, time: .shortened))")
+        } else {
+            parts.append("added \(row.added.formatted(date: .abbreviated, time: .omitted))")
+        }
         return parts.joined(separator: "  ·  ")
     }
 }

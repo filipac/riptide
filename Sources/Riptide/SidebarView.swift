@@ -11,10 +11,11 @@ struct SidebarView: View {
             Section("Transfers") {
                 ForEach(StatusFilter.allCases, id: \.self) { f in
                     let n = model.count(f)
-                    if [.all, .active, .downloading, .seeding, .paused].contains(f) || n > 0 {
+                    if [.all, .active, .recent, .downloading, .seeding, .paused].contains(f) || n > 0 {
                         Label(f.label, systemImage: f.symbol)
                             .badge(n)
                             .tag(SidebarItem.status(f))
+                            .help(f == .recent ? "Finished in the last \(RecentWindow.label(model.settings.recentDownloadsHours))" : "")
                     }
                 }
                 // Feature filters (Features/Trackers, Features/Media).
