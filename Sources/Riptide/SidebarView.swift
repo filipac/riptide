@@ -1,0 +1,128 @@
+import SwiftUI
+import TorrentKit
+
+struct SidebarView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        List(selection: $model.sidebarSelection) {
+            Section("Transfers") {
+                ForEach(StatusFilter.allCases, id: \.self) { f in
+                    let n = model.count(f)
+                    if f == .all || f == .downloading || f == .seeding || f == .paused || n > 0 {
+                        Label(f.label, systemImage: f.symbol)
+                            .badge(n)
+                            .tag(SidebarItem.status(f))
+                    }
+                }
+            }
+            Section {
+                ForEach(model.library.groups) { group in
+                    GroupRow(group: group, count: model.count(group: group.id))
+                        .tag(SidebarItem.group(group.id))
+                        .dropDestination(for: String.self) { ids, _ in
+                            model.assign(expand(ids), to: group.id)
+                            return true
+                        }
+                        .contextMenu {
+                            Button("Start All in Group") { model.startAll(in: group.id) }
+                            Button("Pause All in Group") { model.pauseAll(in: group.id) }
+                            Divider()
+                            Button("Edit Group…") { model.editingGroup = group }
+                            Button("Delete Group", role: .destructive) {
+                                if model.sidebarSelection == .group(group.id) { model.sidebarSelection = .status(.all) }
+                                model.library.deleteGroup(group.id)
+                            }
+                        }
+                }
+                Label("No Group", systemImage: "tray")
+                    .badge(model.count(group: nil))
+                    .tag(SidebarItem.ungrouped)
+                    .dropDestination(for: String.self) { ids, _ in
+                        model.assign(expand(ids), to: nil)
+                        return true
+                    }
+            } header: {
+                HStack {
+                    Text("Groups")
+                    Spacer()
+                    Button {
+                        model.editingGroup = TorrentGroup(name: "New Group",
+                                                          colorHex: TorrentGroup.palette[model.library.groups.count % TorrentGroup.palette.count])
+                    } label: { Image(systemName: "plus") }
+                        .buttonStyle(.plain)
+                        .help("New group")
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    /// Dragging one selected row drags the whole selection.
+    private func expand(_ ids: [String]) -> Set<String> {
+        let dragged = Set(ids)
+        return dragged.isSubset(of: model.selection) || !dragged.isDisjoint(with: model.selection) ? model.selection.union(dragged) : dragged
+    }
+}
+
+struct GroupRow: View {
+    let group: TorrentGroup
+    let count: Int
+    var body: some View {
+        HStack {
+            Circle().fill(Color(hex: group.colorHex)).frame(width: 10, height: 10)
+            Text(group.name)
+            Spacer()
+        }
+        .badge(count)
+    }
+}
+
+struct GroupEditorSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State var group: TorrentGroup
+    @State private var color: Color = .gray
+    @State private var moveExisting = false
+
+    var isNew: Bool { !model.library.groups.contains { $0.id == group.id } }
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $group.name)
+            ColorPicker("Color", selection: $color, supportsOpacity: false)
+            LabeledContent("Download folder") {
+                HStack {
+                    Text(group.savePath ?? "Default (\(model.settings.defaultSavePath))")
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(group.savePath == nil ? .secondary : .primary)
+                    Button("Choose…") {
+                        if let url = Panels.chooseFolder(title: "Folder for \(group.name)", start: group.savePath) {
+                            group.savePath = url.path
+                        }
+                    }
+                    if group.savePath != nil { Button("Reset") { group.savePath = nil } }
+                }
+            }
+            Text("New torrents added to this group download here. Changing a torrent's group doesn't move its files.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .onAppear { color = Color(hex: group.colorHex) }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isNew ? "Create" : "Save") {
+                    group.colorHex = color.hex
+                    var lib = model.library
+                    if let i = lib.groups.firstIndex(where: { $0.id == group.id }) { lib.groups[i] = group } else { lib.groups.append(group) }
+                    model.library = lib
+                    dismiss()
+                }
+                .disabled(group.name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+}

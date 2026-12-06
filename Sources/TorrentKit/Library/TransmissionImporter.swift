@@ -274,6 +274,7 @@ public enum TransmissionImporter {
         public var alreadyPresent = 0
         public var failures: [(name: String, error: String)] = []
         public var groupsCreated: [String] = []
+        public init() {}
     }
 
     /// Adds every planned torrent to the session and records groups/limits in `library`.

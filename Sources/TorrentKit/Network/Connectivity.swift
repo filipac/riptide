@@ -87,6 +87,28 @@ public struct MappingStatus: Codable, Equatable, Sendable {
         public var externalPort: Int?
         public var error: String?
         public var date: Date
+        /// The LAN address the router maps to (libtorrent maps every listening IPv4 address separately).
+        public var localAddress: String
+
+        public init(transport: String, proto: String, externalPort: Int?, error: String?, date: Date, localAddress: String = "") {
+            self.transport = transport
+            self.proto = proto
+            self.externalPort = externalPort
+            self.error = error
+            self.date = date
+            self.localAddress = localAddress
+        }
+
+        private enum CodingKeys: String, CodingKey { case transport, proto, externalPort, error, date, localAddress }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            transport = try c.decode(String.self, forKey: .transport)
+            proto = try c.decode(String.self, forKey: .proto)
+            externalPort = try c.decodeIfPresent(Int.self, forKey: .externalPort)
+            error = try c.decodeIfPresent(String.self, forKey: .error)
+            date = try c.decode(Date.self, forKey: .date)
+            localAddress = try c.decodeIfPresent(String.self, forKey: .localAddress) ?? ""
+        }
     }
     public var enabled: Bool
     public var entries: [Entry] = []
@@ -96,30 +118,49 @@ public struct MappingStatus: Codable, Equatable, Sendable {
         self.entries = entries
     }
 
-    public var tcpMapping: Entry? { entries.first { $0.proto == "TCP" && $0.externalPort != nil } }
-    public var udpMapping: Entry? { entries.first { $0.proto == "UDP" && $0.externalPort != nil } }
+    /// The router mapping for one LAN address (falls back to any mapping when the address is unknown).
+    public func tcpMapping(for local: String? = nil) -> Entry? { mapping("TCP", local) }
+    public func udpMapping(for local: String? = nil) -> Entry? { mapping("UDP", local) }
+    public var tcpMapping: Entry? { tcpMapping() }
 
-    public var state: State {
+    private func mapping(_ proto: String, _ local: String?) -> Entry? {
+        let mapped = entries.filter { $0.proto == proto && $0.externalPort != nil }
+        guard let local else { return mapped.first }
+        // Prefer UPnP's answer when both agree on the address; either is fine.
+        return mapped.first { $0.localAddress == local && $0.transport == "UPnP" }
+            ?? mapped.first { $0.localAddress == local }
+            ?? (mapped.allSatisfy { $0.localAddress.isEmpty } ? mapped.first : nil)
+    }
+
+    public func state(for local: String? = nil) -> State {
         if !enabled { return .disabled }
-        if tcpMapping != nil { return .mapped }
-        if entries.contains(where: { $0.error != nil }) { return .failed }
+        if tcpMapping(for: local) != nil { return .mapped }
+        if entries.contains(where: { $0.error != nil && (local == nil || $0.localAddress.isEmpty || $0.localAddress == local) }) {
+            return .failed
+        }
         return .requesting
     }
 
-    public var summary: String {
-        switch state {
+    public var state: State { state() }
+
+    public func summary(for local: String? = nil) -> String {
+        switch state(for: local) {
         case .disabled: return "Automatic port mapping is off"
         case .requesting: return "Asking the router (UPnP / NAT-PMP)…"
         case .mapped:
-            let t = tcpMapping!
+            let t = tcpMapping(for: local)!
             var s = "Mapping created via \(t.transport): external TCP port \(t.externalPort!)"
-            if let u = udpMapping { s += ", UDP port \(u.externalPort!)" }
+            if let u = udpMapping(for: local) { s += ", UDP port \(u.externalPort!)" }
+            if !t.localAddress.isEmpty { s += " → \(t.localAddress)" }
             return s
         case .failed:
-            let errors = entries.compactMap { e in e.error.map { "\(e.transport): \($0)" } }
+            let errors = entries.filter { $0.error != nil && (local == nil || $0.localAddress.isEmpty || $0.localAddress == local) }
+                .map { "\($0.transport): \($0.error!)" }
             return "Router mapping failed — " + errors.joined(separator: "; ")
         }
     }
+
+    public var summary: String { summary() }
 }
 
 public struct AddressRecord: Codable, Equatable, Sendable {
@@ -160,6 +201,13 @@ public struct PortConflict: Codable, Equatable, Sendable {
     public var holders: [PortHolder]
     public var failedAddresses: [String]
     public var message: String
+
+    public init(port: Int, holders: [PortHolder], failedAddresses: [String], message: String) {
+        self.port = port
+        self.holders = holders
+        self.failedAddresses = failedAddresses
+        self.message = message
+    }
 }
 
 public struct ConnectivityReport: Codable, Equatable, Sendable {
@@ -180,6 +228,28 @@ public struct ConnectivityReport: Codable, Equatable, Sendable {
     public var checkerName: String
     public var lastSuccessfulCheck: Date?
     public var notes: [String]
+
+    public init(generated: Date, port: Int, interface: String?, interfaceName: String?, listeners: [SocketListener],
+                conflict: PortConflict?, mapping: MappingStatus, ipv4: EndpointCheck?, ipv6Stable: EndpointCheck?,
+                ipv6Temporary: [EndpointCheck], staleFirewall: StaleFirewallWarning?, manualForward: String?,
+                ipv6RuleSuggestion: String?, checkerName: String, lastSuccessfulCheck: Date?, notes: [String]) {
+        self.generated = generated
+        self.port = port
+        self.interface = interface
+        self.interfaceName = interfaceName
+        self.listeners = listeners
+        self.conflict = conflict
+        self.mapping = mapping
+        self.ipv4 = ipv4
+        self.ipv6Stable = ipv6Stable
+        self.ipv6Temporary = ipv6Temporary
+        self.staleFirewall = staleFirewall
+        self.manualForward = manualForward
+        self.ipv6RuleSuggestion = ipv6RuleSuggestion
+        self.checkerName = checkerName
+        self.lastSuccessfulCheck = lastSuccessfulCheck
+        self.notes = notes
+    }
 
     public var allEndpoints: [EndpointCheck] { [ipv4, ipv6Stable].compactMap { $0 } + ipv6Temporary }
     public var anyVerified: Bool { allEndpoints.contains { $0.verifiedForRiptide } }

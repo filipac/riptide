@@ -216,3 +216,25 @@ struct TransmissionImportTests {
         #expect(report.imported == 1 && report.seedingImmediately == 0 && report.needsCheck == 1)
     }
 }
+
+/// Read-only dry run against the real Transmission data on this Mac:
+///   RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RIPTIDE_REAL_TRANSMISSION"] != nil))
+func realTransmissionPlan() throws {
+    let plan = try TransmissionImporter.plan()
+    let complete = plan.items.filter(\.isComplete)
+    let fm = FileManager.default
+    let dataPresent = complete.filter { item in
+        guard let files = try? TorrentSession.readTorrentFiles(item.torrentFile) else { return false }
+        return files.enumerated().allSatisfy { i, f in
+            f.size < 0 || fm.fileExists(atPath: URL(fileURLWithPath: item.savePath)
+                .appendingPathComponent((i < item.fileNames.count ? item.fileNames[i] : nil) ?? f.path).path)
+        }
+    }
+    print("REAL PLAN: \(plan.items.count) torrents, \(complete.count) complete, \(dataPresent.count) complete with data on disk")
+    print("REAL PLAN groups: \(plan.groups.map { g in "\(g.name)=\(g.colorHex) \(g.downloadPath ?? "-") (\(plan.items.filter { i in i.groupIndex == g.index }.count))" })")
+    print("REAL PLAN ungrouped: \(plan.items.filter { $0.groupIndex == nil }.count), paused: \(plan.items.filter(\.paused).count), custom ratio: \(plan.items.filter { $0.ratioMode != .global }.count), renamed files: \(plan.items.filter { !$0.fileNames.isEmpty }.count)")
+    print("REAL PLAN prefs: queue \(plan.preferences.queueDownload)/\(plan.preferences.queueDownloadNumber), peers \(plan.preferences.peersTotal)/\(plan.preferences.peersTorrent), ratio \(plan.preferences.ratioCheck) \(plan.preferences.ratioLimit)")
+    print("REAL PLAN warnings: \(plan.warnings)")
+    #expect(plan.items.count > 0)
+}

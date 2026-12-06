@@ -1,0 +1,108 @@
+import AppKit
+import SwiftUI
+import TorrentKit
+import UniformTypeIdentifiers
+
+@main
+struct RiptideApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel.shared
+
+    var body: some Scene {
+        Window("Riptide", id: "main") {
+            // No minimum frame here: a root min size fights NSSplitView's own column minimums and
+            // AppKit aborts with an update-constraints loop. The columns define the minimum instead.
+            ContentView()
+                .environment(model)
+        }
+        .defaultSize(width: 1280, height: 760)
+        .commands { RiptideCommands(model: model) }
+
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        // Torrent files and magnet links are delivered through application(_:open:).
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { AppModel.shared.open(urls) }
+    }
+
+    /// Keep seeding after the window closes.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { AppModel.shared.shutdown() }
+        return .terminateNow
+    }
+}
+
+struct RiptideCommands: Commands {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Add Torrent File…") { Panels.chooseTorrents(model) }
+                .keyboardShortcut("o")
+            Button("Add Magnet Link…") { model.pendingAdd = PendingAdd(entries: []) }
+                .keyboardShortcut("u")
+            Divider()
+            Button("Import from Transmission…") { model.showTransmissionImport = true }
+        }
+        CommandMenu("Transfers") {
+            Button("Start") { model.start(model.selection) }
+                .keyboardShortcut("r")
+                .disabled(model.selection.isEmpty)
+            Button("Force Start") { model.start(model.selection, force: true) }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model.selection.isEmpty)
+            Button("Pause") { model.pause(model.selection) }
+                .keyboardShortcut(".")
+                .disabled(model.selection.isEmpty)
+            Divider()
+            Button("Start All") { model.start(Set(model.torrents.map(\.id))) }
+            Button("Pause All") { model.pause(Set(model.torrents.map(\.id))) }
+            Divider()
+            Button("Verify Local Data") { model.recheck(model.selection) }
+                .disabled(model.selection.isEmpty)
+            Button("Ask Trackers for More Peers") { model.reannounce(model.selection) }
+                .disabled(model.selection.isEmpty)
+            Divider()
+            Toggle("Speed Limit (Turtle Mode)", isOn: Binding(
+                get: { model.settings.altSpeedEnabled },
+                set: { model.settings.altSpeedEnabled = $0 }))
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Divider()
+            Button("Test Connectivity") { model.connectivity.testNow() }
+        }
+    }
+}
+
+@MainActor
+enum Panels {
+    static func chooseTorrents(_ model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
+        panel.allowsMultipleSelection = true
+        panel.title = "Add Torrents"
+        if panel.runModal() == .OK { model.open(panel.urls) }
+    }
+
+    static func chooseFolder(title: String, start: String?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.title = title
+        if let start { panel.directoryURL = URL(fileURLWithPath: start) }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}

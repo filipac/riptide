@@ -1,0 +1,209 @@
+import SwiftUI
+import TorrentKit
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 320)
+        } detail: {
+            VStack(spacing: 0) {
+                if let error = model.engineError {
+                    Banner(text: "The torrent engine failed to start: \(error)", level: .bad)
+                }
+                if let conflict = model.connectivity.report?.conflict {
+                    PortConflictBanner(conflict: conflict)
+                }
+                TorrentTable(confirmRemove: $confirmRemove)
+                StatusBar()
+            }
+            // A content-independent minimum size: if the detail column's minimum followed its
+            // (changing) content, NSSplitView would re-layout every update and AppKit aborts with
+            // "more Update Constraints in Window passes than there are views".
+            .frame(minWidth: 480, maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
+            .inspector(isPresented: $model.showInspector) {
+                InspectorView()
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+            }
+        }
+        .searchable(text: $model.searchText, placement: .toolbar, prompt: "Filter torrents")
+        .toolbar { toolbar }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.pathExtension.lowercased() == "torrent" else { return }
+                    Task { @MainActor in AppModel.shared.open([url]) }
+                }
+            }
+            return true
+        }
+        .sheet(item: $model.pendingAdd) { pending in
+            AddTorrentSheet(pending: pending)
+        }
+        .sheet(isPresented: $model.showTransmissionImport) {
+            TransmissionImportSheet()
+        }
+        .sheet(item: $model.editingGroup) { group in
+            GroupEditorSheet(group: group)
+        }
+        .alert("Remove \(confirmRemove?.ids.count ?? 0) torrent(s)?", isPresented: Binding(
+            get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
+            if let c = confirmRemove {
+                Button(c.deleteData ? "Remove and Delete Data" : "Remove", role: .destructive) {
+                    model.remove(c.ids, deleteData: c.deleteData)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(confirmRemove?.deleteData == true
+                 ? "The downloaded files will be deleted permanently."
+                 : "Downloaded files stay where they are.")
+        }
+        .alert("Riptide", isPresented: Binding(
+            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+        .task {
+            model.openSettingsAction = { openSettings() }
+            offerTransmissionImportOnce()
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { Panels.chooseTorrents(model) } label: { Label("Add Torrent", systemImage: "plus") }
+                .help("Add .torrent files (⌘O)")
+            Button { model.pendingAdd = PendingAdd(entries: []) } label: { Label("Add Magnet", systemImage: "link.badge.plus") }
+                .help("Add a magnet link (⌘U)")
+            Divider()
+            Button { model.start(model.selection) } label: { Label("Start", systemImage: "play.fill") }
+                .disabled(model.selection.isEmpty)
+            Button { model.pause(model.selection) } label: { Label("Pause", systemImage: "pause.fill") }
+                .disabled(model.selection.isEmpty)
+            Button { confirmRemove = (model.selection, false) } label: { Label("Remove", systemImage: "trash") }
+                .disabled(model.selection.isEmpty)
+            Divider()
+            Toggle(isOn: Binding(get: { model.settings.altSpeedEnabled }, set: { model.settings.altSpeedEnabled = $0 })) {
+                Label("Speed Limit", systemImage: "tortoise")
+            }
+            .help("Alternative speed limits")
+            Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
+        }
+    }
+
+    private func offerTransmissionImportOnce() {
+        let key = "offeredTransmissionImport"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let hasData = FileManager.default.fileExists(
+            atPath: TransmissionImporter.defaultDirectory.appendingPathComponent("Torrents").path)
+        if hasData && model.torrents.isEmpty { model.showTransmissionImport = true }
+    }
+}
+
+struct Banner: View {
+    let text: String
+    let level: ConnectivityMonitor.Level
+    var body: some View {
+        HStack {
+            Image(systemName: level == .bad ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+            Text(text).lineLimit(2)
+            Spacer()
+        }
+        .padding(8)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+        .clipped()
+        .foregroundStyle(.white)
+        .background(level == .bad ? Color.red.opacity(0.85) : Color.orange.opacity(0.85))
+    }
+}
+
+struct PortConflictBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    let conflict: PortConflict
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.octagon.fill")
+            Text(conflict.message).lineLimit(2)
+            Spacer()
+            Button("Retry") { model.retryListening() }
+            Button("Choose Another Port…") {
+                UserDefaults.standard.set("network", forKey: "settingsTab")
+                openSettings()
+            }
+        }
+        .padding(8)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40, maxHeight: 40)
+        .clipped()
+        .foregroundStyle(.white)
+        .background(Color.red.opacity(0.85))
+    }
+}
+
+struct StatusBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let headline = model.connectivity.headline
+        HStack(spacing: 14) {
+            Label(Fmt.speedAlways(model.totalDownloadRate), systemImage: "arrow.down")
+                .foregroundStyle(.blue)
+                .frame(width: 92, alignment: .leading)
+            Label(Fmt.speedAlways(model.totalUploadRate), systemImage: "arrow.up")
+                .foregroundStyle(.green)
+                .frame(width: 92, alignment: .leading)
+            if model.settings.altSpeedEnabled {
+                Label("Turtle", systemImage: "tortoise.fill").foregroundStyle(.orange)
+            }
+            Spacer()
+            Text("\(model.torrents.count) torrents · DHT \(model.dhtNodes) nodes")
+                .foregroundStyle(.secondary)
+            Button {
+                UserDefaults.standard.set("network", forKey: "settingsTab")
+                openSettings()
+            } label: {
+                HStack(spacing: 5) {
+                    Circle().fill(color(headline.level)).frame(width: 8, height: 8)
+                    Text(verbatim: "Port \(model.settings.peerPort): \(headline.text)")
+                    if model.connectivity.isChecking { ProgressView().controlSize(.mini) }
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Open connectivity diagnostics")
+            Text(model.settings.identity.userAgent)
+                .foregroundStyle(.secondary)
+                .help("Client identity sent to trackers and peers")
+        }
+        .font(.caption)
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        // Fixed height and a zero minimum width: the texts change every second and must
+        // never feed back into the window's layout (see the note in ContentView).
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 24, maxHeight: 24, alignment: .leading)
+        .clipped()
+        .background(.bar)
+    }
+
+    private func color(_ level: ConnectivityMonitor.Level) -> Color {
+        switch level {
+        case .good: .green
+        case .warn: .orange
+        case .bad: .red
+        case .neutral: .gray
+        }
+    }
+}

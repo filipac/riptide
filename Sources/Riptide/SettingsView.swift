@@ -1,0 +1,312 @@
+import AppKit
+import SwiftUI
+import TorrentKit
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @AppStorage("settingsTab") private var tab = "general"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            TransferSettings().tabItem { Label("Transfers", systemImage: "list.number") }.tag("transfers")
+            SpeedSettings().tabItem { Label("Speed & Limits", systemImage: "speedometer") }.tag("speed")
+            NetworkSettings().tabItem { Label("Network", systemImage: "network") }.tag("network")
+            IdentitySettings().tabItem { Label("Identity", systemImage: "person.text.rectangle") }.tag("identity")
+        }
+        .frame(width: 780, height: 700)
+    }
+}
+
+/// Integer field that commits on Enter / focus loss.
+private struct NumberField: View {
+    let title: String
+    @Binding var value: Int
+    var suffix = ""
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                TextField("", value: $value, format: .number.grouping(.never))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 80)
+                if !suffix.isEmpty { Text(suffix).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+/// "[x] Title [ value ] suffix" — a limit that is off unless enabled.
+private struct OptionalLimit: View {
+    let title: String
+    @Binding var enabled: Bool
+    @Binding var value: Int
+    var suffix = ""
+    var body: some View {
+        HStack {
+            Toggle(title, isOn: $enabled)
+            Spacer()
+            TextField("", value: $value, format: .number.grouping(.never))
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+                .disabled(!enabled)
+            Text(suffix).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+        }
+    }
+}
+
+private struct GeneralSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var defaultsMessage: String?
+
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section("Downloads") {
+                LabeledContent("Default folder") {
+                    HStack {
+                        Text(model.settings.defaultSavePath).lineLimit(1).truncationMode(.middle)
+                        Button("Choose…") {
+                            if let url = Panels.chooseFolder(title: "Default download folder", start: model.settings.defaultSavePath) {
+                                model.settings.defaultSavePath = url.path
+                            }
+                        }
+                    }
+                }
+                Toggle("Start transfers when added", isOn: $model.settings.startWhenAdded)
+                Text("Groups can override the folder (right-click a group ▸ Edit Group).").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Default app") {
+                Button("Open magnet links and .torrent files with Riptide") { makeDefault() }
+                if let defaultsMessage { Text(defaultsMessage).font(.caption).foregroundStyle(.secondary) }
+            }
+            Section("Migration") {
+                Button("Import from Transmission…") { model.showTransmissionImport = true }
+            }
+            Section("Engine") {
+                LabeledContent("libtorrent", value: TorrentSession.libtorrentVersion)
+                LabeledContent("Open-file limit", value: "\(model.openFileLimit)")
+                LabeledContent("State folder") {
+                    Button(model.stateDirectory.path) { NSWorkspace.shared.open(model.stateDirectory) }.buttonStyle(.link)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func makeDefault() {
+        let app = Bundle.main.bundleURL
+        guard app.pathExtension == "app" else {
+            defaultsMessage = "Run the bundled Riptide.app to register it as the default."
+            return
+        }
+        Task {
+            var problems: [String] = []
+            do { try await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "magnet") }
+            catch { problems.append("magnet: \(error.localizedDescription)") }
+            if let type = UTType(filenameExtension: "torrent") {
+                do { try await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type) }
+                catch { problems.append(".torrent: \(error.localizedDescription)") }
+            }
+            defaultsMessage = problems.isEmpty ? "Riptide now opens magnet links and .torrent files." : problems.joined(separator: "\n")
+        }
+    }
+}
+
+private struct TransferSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section {
+                OptionalLimit(title: "Download queue: active downloads", enabled: $model.settings.downloadQueueEnabled,
+                              value: $model.settings.downloadQueueSize, suffix: "torrents")
+                OptionalLimit(title: "Seed queue: active seeds", enabled: $model.settings.seedQueueEnabled,
+                              value: $model.settings.seedQueueSize, suffix: "torrents")
+                OptionalLimit(title: "Ignore stalled torrents after", enabled: $model.settings.ignoreStalledTorrents,
+                              value: $model.settings.stalledMinutes, suffix: "minutes")
+                OptionalLimit(title: "Max active torrents in total", enabled: $model.settings.maxActiveTorrentsEnabled,
+                              value: $model.settings.maxActiveTorrents, suffix: "torrents")
+            } header: {
+                Text("Queue")
+            } footer: {
+                Text("Queued torrents start when a slot frees up. Stalled torrents (no traffic) don't take a slot. Force Start bypasses the queue. With the seed queue off, every finished torrent seeds.")
+            }
+            Section("Seeding limits") {
+                HStack {
+                    Toggle("Stop seeding at ratio", isOn: $model.settings.ratioLimitEnabled)
+                    Spacer()
+                    TextField("", value: $model.settings.ratioLimit, format: .number.precision(.fractionLength(2)))
+                        .labelsHidden().multilineTextAlignment(.trailing).frame(width: 80)
+                        .disabled(!model.settings.ratioLimitEnabled)
+                    Text("").frame(width: 60)
+                }
+                OptionalLimit(title: "Stop seeding when idle for", enabled: $model.settings.idleLimitEnabled,
+                              value: $model.settings.idleLimitMinutes, suffix: "minutes")
+                Text("Torrents can override these in the inspector.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct SpeedSettings: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section("Bandwidth") {
+                OptionalLimit(title: "Download limit", enabled: $model.settings.downloadLimitEnabled,
+                              value: $model.settings.downloadLimitKBps, suffix: "KB/s")
+                OptionalLimit(title: "Upload limit", enabled: $model.settings.uploadLimitEnabled,
+                              value: $model.settings.uploadLimitKBps, suffix: "KB/s")
+            }
+            Section("Alternative speed (turtle)") {
+                Toggle("Use alternative limits now", isOn: $model.settings.altSpeedEnabled)
+                NumberField(title: "Download", value: $model.settings.altDownloadKBps, suffix: "KB/s")
+                NumberField(title: "Upload", value: $model.settings.altUploadKBps, suffix: "KB/s")
+            }
+            Section {
+                OptionalLimit(title: "Maximum connections (global)", enabled: $model.settings.globalMaxConnectionsEnabled,
+                              value: $model.settings.globalMaxConnections, suffix: "peers")
+                OptionalLimit(title: "Maximum connections per torrent", enabled: $model.settings.perTorrentMaxConnectionsEnabled,
+                              value: $model.settings.perTorrentMaxConnections, suffix: "peers")
+                OptionalLimit(title: "Upload slots (global)", enabled: $model.settings.globalUploadSlotsEnabled,
+                              value: $model.settings.globalUploadSlots, suffix: "slots")
+                OptionalLimit(title: "Upload slots per torrent", enabled: $model.settings.perTorrentUploadSlotsEnabled,
+                              value: $model.settings.perTorrentUploadSlots, suffix: "slots")
+            } header: {
+                Text("Connections")
+            } footer: {
+                Text("Off means unlimited. Without a global upload-slot limit, libtorrent's rate-based choker opens as many slots as your upload can feed. Effective ceiling: \(max(200, model.openFileLimit * 8 / 10)) connections (open-file limit \(model.openFileLimit)).")
+            }
+            Section {
+                Picker("Performance profile", selection: $model.settings.performance) {
+                    ForEach(PerformanceProfile.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Maximum throughput: large send buffers, more disk and hashing threads, faster connection ramp-up, fastest-upload seed choking, announce every torrent to all trackers, DHT and LSD.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct NetworkSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var portText = ""
+
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section("Peer port") {
+                HStack {
+                    TextField("Port", text: $portText)
+                        .frame(width: 90)
+                        .onSubmit(applyPort)
+                    Button("Apply", action: applyPort).disabled(Int(portText) == model.settings.peerPort || !validPort)
+                    Button("Random Free Port") {
+                        let p = PortPicker.freePort()
+                        portText = String(p)
+                        model.settings.peerPort = p
+                    }
+                    Spacer()
+                    Button("Retry Listening") { model.retryListening() }
+                }
+                if !validPort { Text("Enter a port between 1024 and 65535.").font(.caption).foregroundStyle(.red) }
+                Toggle("Map the port on the router automatically (UPnP / NAT-PMP)", isOn: $model.settings.portMappingEnabled)
+                Picker("IPv6", selection: $model.settings.ipv6Mode) {
+                    ForEach(IPv6ListenMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                if model.settings.ipv6Mode == .stableOnly {
+                    Text("Listening on: \(model.appliedStableIPv6.isEmpty ? "no stable IPv6 address found" : model.appliedStableIPv6.joined(separator: ", ")). Follows prefix changes automatically.")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            Section("Diagnostics") {
+                Picker("Test interface", selection: $model.settings.diagnosticsInterface) {
+                    Text("Automatic (\(model.connectivity.snapshot?.primaryInterface.map { model.connectivity.snapshot!.displayName($0) } ?? "default route"))")
+                        .tag(String?.none)
+                    ForEach(model.connectivity.snapshot?.candidateInterfaces ?? [], id: \.self) { iface in
+                        Text(model.connectivity.snapshot?.displayName(iface) ?? iface).tag(String?.some(iface))
+                    }
+                }
+                .onChange(of: model.settings.diagnosticsInterface) { model.connectivity.schedule(.manual, after: 0.3) }
+                LabeledContent("EdgeRouter IPv6 ruleset") {
+                    TextField("", text: $model.settings.edgeRouterRuleset).frame(width: 140)
+                }
+                LabeledContent("Rule number for the peer port") {
+                    TextField("", value: $model.settings.edgeRouterRuleNumber, format: .number.grouping(.never), prompt: Text("unknown"))
+                        .frame(width: 90)
+                }
+            }
+            Section {
+                ConnectivityView()
+            }
+            Section("Protocol") {
+                Toggle("DHT (trackerless peer discovery)", isOn: $model.settings.dhtEnabled)
+                Toggle("Local peer discovery", isOn: $model.settings.lsdEnabled)
+                Toggle("µTP", isOn: $model.settings.utpEnabled)
+                Picker("Encryption", selection: $model.settings.encryption) {
+                    ForEach(EncryptionMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { portText = String(model.settings.peerPort) }
+        .onChange(of: model.settings.peerPort) { portText = String(model.settings.peerPort) }
+    }
+
+    private var validPort: Bool { Int(portText).map { (1024...65535).contains($0) } ?? false }
+
+    private func applyPort() {
+        guard validPort, let p = Int(portText), p != model.settings.peerPort else { return }
+        model.settings.peerPort = p
+    }
+}
+
+private struct IdentitySettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let identity = model.settings.identity
+        Form {
+            Section {
+                Picker("Present as", selection: Binding(
+                    get: { identity.presetID },
+                    set: { id in
+                        if let p = ClientIdentity.preset(id: id) { model.settings.identity = p.identity }
+                        else { model.settings.identity.presetID = ClientIdentity.customID }
+                    })) {
+                    ForEach(ClientIdentity.presets) { p in Text(p.title).tag(p.id) }
+                    Divider()
+                    Text("Custom").tag(ClientIdentity.customID)
+                }
+                if let p = ClientIdentity.preset(id: identity.presetID), !p.note.isEmpty {
+                    Label(p.note, systemImage: p.sameEngine ? "checkmark.seal" : "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(p.sameEngine ? Color.secondary : Color.orange)
+                }
+                TextField("User agent", text: Binding(
+                    get: { identity.userAgent },
+                    set: { model.settings.identity.userAgent = $0; model.settings.identity.presetID = ClientIdentity.customID }))
+                TextField("Peer ID prefix", text: Binding(
+                    get: { identity.peerFingerprint },
+                    set: { model.settings.identity.peerFingerprint = $0; model.settings.identity.presetID = ClientIdentity.customID }))
+                ForEach(identity.validationErrors, id: \.self) { Text($0).foregroundStyle(.red).font(.caption) }
+            } header: {
+                Text("Client identity")
+            }
+            Section("What trackers and peers see") {
+                LabeledContent("HTTP User-Agent") { Text(identity.userAgent).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
+                LabeledContent("Peer ID") { Text(identity.samplePeerID).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
+                LabeledContent("Handshake client") { Text(identity.userAgent).font(.system(.body, design: .monospaced)) }
+                LabeledContent("Engine") { Text("libtorrent \(TorrentSession.libtorrentVersion)") }
+                Text("qBittorrent is itself built on libtorrent, so with a qBittorrent preset the announce parameters and protocol behaviour match too — not just the strings. Check your tracker's rules: some private trackers ban client spoofing.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

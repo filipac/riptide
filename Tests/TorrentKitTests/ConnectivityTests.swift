@@ -174,3 +174,19 @@ struct EndpointVerdictTests {
         #expect(TransmissionPortChecker.interpret(Data("garbage".utf8), host: "x").outcome == .couldNotVerify)
     }
 }
+
+struct PerAddressMappingTests {
+    @Test func mappingIsChosenForTheTestedLANAddress() {
+        var m = MappingStatus(enabled: true)
+        m.entries = [
+            .init(transport: "NAT-PMP", proto: "TCP", externalPort: 15928, error: nil, date: Date(), localAddress: "192.168.1.188"),
+            .init(transport: "NAT-PMP", proto: "TCP", externalPort: 15927, error: nil, date: Date(), localAddress: "192.168.1.133"),
+            .init(transport: "UPnP", proto: "UDP", externalPort: 15927, error: nil, date: Date(), localAddress: "192.168.1.133"),
+        ]
+        #expect(m.tcpMapping(for: "192.168.1.133")?.externalPort == 15927)
+        #expect(m.tcpMapping(for: "192.168.1.188")?.externalPort == 15928)
+        #expect(m.tcpMapping(for: "192.168.1.50") == nil)
+        #expect(m.state(for: "192.168.1.50") == .requesting)
+        #expect(m.summary(for: "192.168.1.133").contains("→ 192.168.1.133"))
+    }
+}
