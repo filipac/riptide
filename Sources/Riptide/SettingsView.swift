@@ -85,6 +85,7 @@ private struct GeneralSettings: View {
                 Text("Groups can override the folder (right-click a group ▸ Edit Group).").font(.caption).foregroundStyle(.secondary)
             }
             MenuBarSettingsSection()
+            SharingSettingsSection()
             Section("Default app") {
                 Button("Open magnet links and .torrent files with Riptide") { makeDefault() }
                 if let defaultsMessage { Text(defaultsMessage).font(.caption).foregroundStyle(.secondary) }

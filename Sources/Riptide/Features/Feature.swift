@@ -41,8 +41,9 @@ final class FeatureHub {
     let history = HistoryRecorder()        // Features/History
     let media = MediaTools()               // Features/Media
     let creator = CreatorTools()           // Features/Creator
+    let sharing = LocalSharing()           // Features/Sharing
 
-    var all: [AppFeature] { [trackers, seedGoals, automation, notifications, webAPI, rss, blocklist, history, media, creator] }
+    var all: [AppFeature] { [trackers, seedGoals, automation, notifications, webAPI, rss, blocklist, history, media, creator, sharing] }
 
     func matches(_ key: String, _ t: TorrentStatus, model: AppModel) -> Bool {
         for f in all { if let r = f.sidebarFilter(key, matches: t, model: model) { return r } }

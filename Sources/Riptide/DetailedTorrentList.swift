@@ -244,6 +244,7 @@ struct TorrentContextMenu: View {
             }
             Button("Show in Finder") { Self.showInFinder(ids, model: model) }
             Button("Add Peer…") { model.addPeerTargets = ids }
+            SendToMenu(ids: ids)
             if ids.count == 1, let id = ids.first { Button("Play") { model.features.media.play(id, model: model) } }
             Button("Locate Missing Files…") { model.features.media.locate(ids, model: model) }
             Divider()

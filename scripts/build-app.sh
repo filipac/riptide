@@ -73,6 +73,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Riptide connects to peers on your local network and finds other Macs running Riptide so you can send them torrents.</string>
+  <key>NSBonjourServices</key><array><string>_riptide._tcp</string></array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

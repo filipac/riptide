@@ -24,6 +24,12 @@ struct AddTorrentSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(entries.isEmpty ? "Add Magnet Link" : "Add \(entries.count) Torrent\(entries.count == 1 ? "" : "s")")
                 .font(.headline)
+            if let note = pending.note {
+                Label(note, systemImage: "laptopcomputer.and.arrow.down")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !entries.isEmpty {
                 List(entries) { e in
                     HStack {

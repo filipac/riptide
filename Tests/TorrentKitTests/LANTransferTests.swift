@@ -67,3 +67,19 @@ import Testing
         #expect(up(s, lan: true) == "0")
     }
 }
+
+@Suite struct OnLinkTests {
+    @Test func sameSubnetCountsAsLocal() {
+        let own = [
+            InterfaceAddress(interface: "en8", family: .v6, address: "2a02:2f08:8903:5c01:10bb:bd9:f02c:2bf2", prefixLength: 64),
+            InterfaceAddress(interface: "en8", family: .v4, address: "85.1.2.3", prefixLength: 24),
+        ]
+        #expect(LocalNetwork.isOnLink("2a02:2f08:8903:5c01::77", addresses: own))
+        #expect(!LocalNetwork.isOnLink("2a02:2f08:8903:5c02::77", addresses: own))
+        #expect(LocalNetwork.isOnLink("85.1.2.200", addresses: own))
+        #expect(!LocalNetwork.isOnLink("85.1.3.1", addresses: own))
+        #expect(LocalNetwork.isOnLink("192.168.1.20", addresses: []))
+        #expect(LocalNetwork.isOnLink("fe80::1%en0", addresses: []))
+        #expect(!LocalNetwork.isOnLink("8.8.8.8", addresses: own))
+    }
+}

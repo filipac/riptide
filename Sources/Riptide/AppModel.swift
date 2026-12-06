@@ -218,6 +218,8 @@ struct PendingAdd: Identifiable {
     }
     let id = UUID()
     var entries: [Entry]
+    /// Shown above the list, e.g. which Mac sent these (Features/Sharing).
+    var note: String?
 }
 
 @MainActor
@@ -782,6 +784,23 @@ final class AppModel {
         for t in torrents { applyLimits(t.id, cap: nil) }
     }
 
+    /// Where other computers on the LAN reach our peer port, best first: IPv4, then stable IPv6, on the
+    /// interfaces we listen on (for "Send to", so the receiver can connect straight back).
+    func localPeerAddresses() -> [String] {
+        let port = String(settings.peerPort)
+        let interfaces: [String] = switch settings.networkInterface {
+        case nil: lastSnapshot.primaryInterface.map { [$0] } ?? []
+        case "*": lastSnapshot.candidateInterfaces
+        case let name?: [name]
+        }
+        var v4: [String] = [], v6: [String] = []
+        for i in interfaces {
+            if let a = lastSnapshot.ipv4(on: i) { v4.append("\(a.address):\(port)") }
+            if settings.ipv6Mode != .disabled, let a = lastSnapshot.stableIPv6(on: i) { v6.append("[\(a.address)]:\(port)") }
+        }
+        return v4 + v6
+    }
+
     /// Connects the torrents to a peer typed by hand: the way to reach another computer on the LAN for private
     /// torrents, which never use local discovery (or DHT/PEX).
     func addPeer(_ text: String, to ids: Set<String>) {
@@ -900,7 +919,7 @@ final class AppModel {
 
     // MARK: Adding
 
-    func open(_ urls: [URL]) {
+    func open(_ urls: [URL], note: String? = nil) {
         var entries: [PendingAdd.Entry] = []
         for url in urls {
             if url.scheme == "magnet" {
@@ -924,9 +943,10 @@ final class AppModel {
         guard !entries.isEmpty else { return }
         if var existing = pendingAdd {
             existing.entries += entries
+            if let note { existing.note = existing.note.map { $0 + "\n" + note } ?? note }
             pendingAdd = existing
         } else {
-            pendingAdd = PendingAdd(entries: entries)
+            pendingAdd = PendingAdd(entries: entries, note: note)
         }
         NSApp.activate()
     }

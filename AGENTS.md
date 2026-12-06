@@ -136,6 +136,15 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 - **Add Peer…** (context menu, inspector Peers tab; `PeerAddress`, `AppModel.addPeer`): IP, [IPv6] or host name
   (resolved with getaddrinfo), port defaults to ours. Private torrents never use LSD/DHT/PEX, so this is how they
   reach another computer on the LAN; libtorrent accepts manual peers for private torrents.
+- **Send to other Macs** (`Features/Sharing`, `TorrentKit/Features/Sharing/ShareMessage.swift`): each Riptide advertises
+  Bonjour `_riptide._tcp` (NWListener, computer name, TXT `id` = `sharingInstanceID` so it skips itself) and
+  browses for others. Send = one connection, one frame (4-byte big-endian length + JSON: .torrent files + the
+  sender's `localPeerAddresses()`), answered by a framed `ShareReply`. The receiver accepts only on-link senders
+  (`LocalNetwork.isOnLink`), caps size/count, saves files under Caches/Riptide/Received, opens the normal Add sheet
+  with a note (never adds by itself), and keeps a 1 h peer hint per info-hash: once that torrent is in the list and
+  running, it connects to the sender (`tick`). Info.plist has NSLocalNetworkUsageDescription + NSBonjourServices.
+  Verified: `dns-sd -B _riptide._tcp`, a Python sender got `{"received":1}` and the Add sheet showed the note, a
+  `dns-sd -R` fake device appeared in Settings. Not exercised: sending from the menu to a real second Mac.
 - **Shown rates**: libtorrent rates are decaying averages; `TorrentStatus.shownRate` reports 0 for paused torrents and
   for downloads with nothing left, so finished torrents don't linger as downloading (list, totals, cap).
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.
