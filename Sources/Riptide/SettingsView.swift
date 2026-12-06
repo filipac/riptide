@@ -77,6 +77,7 @@ private struct GeneralSettings: View {
                 Toggle("Start transfers when added", isOn: $model.settings.startWhenAdded)
                 Text("Groups can override the folder (right-click a group ▸ Edit Group).").font(.caption).foregroundStyle(.secondary)
             }
+            MenuBarSettingsSection()
             Section("Default app") {
                 Button("Open magnet links and .torrent files with Riptide") { makeDefault() }
                 if let defaultsMessage { Text(defaultsMessage).font(.caption).foregroundStyle(.secondary) }

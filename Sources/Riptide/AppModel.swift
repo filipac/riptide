@@ -215,6 +215,7 @@ final class AppModel {
     /// SwiftUI's openSettings, handed over by the main window (AppKit's showSettingsWindow: doesn't reach the Settings scene).
     @ObservationIgnored var openSettingsAction: (() -> Void)?
     @ObservationIgnored var openStatsAction: (() -> Void)?
+    @ObservationIgnored var openMainWindowAction: (() -> Void)?
     let stateDirectory: URL
     private let settingsStore: JSONStore<EngineSettings>
     private let libraryStore: JSONStore<LibraryState>
@@ -644,12 +645,17 @@ final class AppModel {
         return .init(source: .magnet(link), name: name, size: nil, error: nil)
     }
 
-    /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab>, riptide://stats
+    /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab>, riptide://stats,
+    /// riptide://window/open, riptide://window/close
     /// — for scripting and verification.
     private func handleCommand(_ url: URL) {
         switch (url.host, url.path) {
         case ("connectivity", "/test"): connectivity.schedule(.manual, after: 0)
         case ("connectivity", "/retry"): retryListening()
+        case ("window", "/close"):
+            NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.forEach { $0.performClose(nil) }
+        case ("window", "/open"):
+            openMainWindowAction?()
         case ("stats", _):
             NSApp.activate()
             openStatsAction?()

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct RiptideApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
+    @AppStorage(MenuBarPrefs.enabledKey) private var menuBarEnabled = true
 
     var body: some Scene {
         Window("Riptide", id: "main") {
@@ -28,6 +29,15 @@ struct RiptideApp: App {
             SettingsView()
                 .environment(model)
         }
+
+        MenuBarExtra(isInserted: $menuBarEnabled) {
+            MenuBarPanel()
+                .environment(model)
+        } label: {
+            MenuBarLabel()
+                .environment(model)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -35,6 +45,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         // Torrent files and magnet links are delivered through application(_:open:).
+        // Show the Dock icon only while a window is open (menu bar mode); re-evaluate as windows come and go.
+        let center = NotificationCenter.default
+        for name in [NSWindow.willCloseNotification, NSWindow.didBecomeKeyNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                // After the close finishes, so the closing window no longer counts as visible.
+                DispatchQueue.main.async { MainActor.assumeIsolated { DockVisibility.update() } }
+            }
+        }
+    }
+
+    /// Clicking the Dock icon (or reopening from Finder) with no window open shows the main window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MainActor.assumeIsolated { AppModel.shared.openMainWindowAction?() } }
+        return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
