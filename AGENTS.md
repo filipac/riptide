@@ -24,6 +24,24 @@ RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-on
 - A debug binary can run outside the bundle: `RIPTIDE_STATE_DIR=/tmp/x .build/out/Products/Debug/Riptide`
   (use a scratch state dir so you don't touch the owner's real data).
 
+## Feature modules (Sources/Riptide/Features/*)
+
+`FeatureHub` (Features/Feature.swift) owns one instance per module; `AppFeature` gives each `start`, `tick` (1 s),
+`handle(event)`, `stop` and `sidebarFilter(key)` hooks, called from AppModel. Modules own their folder, their JSON
+state file in the state directory, and pure logic + tests under `Sources/TorrentKit/Features/<Area>/`. The UI was
+pre-wired so modules could be built in isolation: sidebar (`SeedGoalSidebarRow`, `MissingDataSidebarRow`,
+`TrackerSidebarSection`, `SidebarItem.tracker/feature`), Settings tabs (Trackers, Automation, RSS, Remote,
+Blocklist), windows (RSS Feeds ⇧⌘R, Create Torrent ⌘N), context menu (Play, Locate Missing Files, Copy Magnet,
+Export .torrent, Edit Trackers), inspector (`SeedGoalInspectorRow`), Statistics (`HistoryChartsSection`), unknown
+riptide:// URLs (`URLCommands`). `AppModel.addTorrent(_:group:savePath:start:filePriorities:select:)` is the
+programmatic add used by the Add sheet, watch folder, RSS and the Web API. `scripts/bundle-steps/*.sh` run during
+bundling (after assembly, before signing).
+
+Modules: Trackers (sidebar, bulk tracker edit, remove unregistered) + SeedGoals (per-tracker H&R goals), Automation
+(watch folders, group rules, move on complete, speed schedule) + Notifications, WebAPI (qBittorrent v2 API), RSS,
+Blocklist (lists, bans, GeoIP), History (charts), Media (Play, missing data), Creator (create/export/magnet),
+Shortcuts (URL commands, App Intents).
+
 ## Layout
 
 ```
@@ -71,6 +89,12 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
 - **Table rows** (`TorrentRow`) carry only visible values, rounded, so unchanged torrents compare equal. Rebuilding
   rows from full statuses changed ~all 74 rows every second and made the list flicker while scrolling
   (`RIPTIDE_DEBUG_ROWS=1` logs row churn). Progress bars are drawn in SwiftUI (`ProgressBar`), not NSProgressIndicator.
+- **Add sheet file selection**: .torrent entries carry `files` (pad files excluded, libtorrent indices kept) and
+  `totalFileEntries`; the sheet builds a full-length priority array (4 = normal, 0 = skip). Magnets can be added
+  paused so files are picked in the inspector once metadata arrives.
+- **Prioritize downloads** (`settings.prioritizeDownloads`, `prioritizedUploadKBps`): while any torrent received data
+  in the last 30 s, `libtorrentSettings(downloadsActive: true)` caps `upload_rate_limit` (a stricter existing limit
+  wins); `AppModel.updateDownloadPriority` re-applies only on state changes.
 - **Active filter** = any up/down traffic in the last 10 s (`AppModel.transferring`), so rows don't flap.
 - **Tracker errors**: the tracker's own text ("Unregistered torrent") lives in `announce_infohash.message`; libtorrent's
   `last_error` is only "tracker sent a failure message". Events carry URL + reason separately; `AppModel.trackerErrors`
