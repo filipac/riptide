@@ -5,10 +5,13 @@ import TorrentKit
 struct TorrentTable: View {
     @Environment(AppModel.self) private var model
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
+    /// Visible columns, order and widths; right-click the header to show or hide columns. Persisted as JSON.
+    @AppStorage("tableColumns") private var savedColumns = Data()
+    @State private var columns = TableColumnCustomization<TorrentRow>()
 
     var body: some View {
         @Bindable var model = model
-        Table(of: TorrentRow.self, selection: $model.selection, sortOrder: $model.sortOrder) {
+        Table(of: TorrentRow.self, selection: $model.selection, sortOrder: $model.sortOrder, columnCustomization: $columns) {
             // TableColumnBuilder takes at most 10 columns per block.
             Group {
             TableColumn("Name", sortUsing: SortKey.name.natural) { row in
@@ -19,8 +22,11 @@ struct TorrentTable: View {
                 .help(row.name)
             }
             .width(min: 180, ideal: 340)
+            .customizationID("name")
+            .disabledCustomizationBehavior(.visibility)
             TableColumn("Size", sortUsing: SortKey.size.natural) { Text(Fmt.bytes($0.size)).monospacedDigit() }
                 .width(min: 60, ideal: 80)
+                .customizationID("size")
             TableColumn("Progress", sortUsing: SortKey.progress.natural) { row in
                 HStack(spacing: 6) {
                     ProgressBar(value: row.progress, tint: tint(row.activity))
@@ -28,36 +34,61 @@ struct TorrentTable: View {
                 }
             }
             .width(min: 110, ideal: 150)
+            .customizationID("progress")
             TableColumn("Status", sortUsing: SortKey.status.natural) { row in
                 Text(row.statusText)
                     .foregroundStyle(row.activity == .error ? .red : (row.trackerError.isEmpty ? .primary : .orange))
                     .help(!row.error.isEmpty ? row.error : (!row.trackerError.isEmpty ? row.trackerError : row.statusText))
             }
             .width(min: 80, ideal: 110)
+            .customizationID("status")
             TableColumn("Down", sortUsing: SortKey.download.natural) { Text(Fmt.speed($0.downloadRate)).monospacedDigit() }
                 .width(min: 60, ideal: 80)
+                .customizationID("down")
             TableColumn("Up", sortUsing: SortKey.upload.natural) { Text(Fmt.speed($0.uploadRate)).monospacedDigit() }
                 .width(min: 60, ideal: 80)
+                .customizationID("up")
             }
             Group {
             TableColumn("ETA", sortUsing: SortKey.eta.natural) { Text(Fmt.eta($0.eta)).monospacedDigit() }
                 .width(min: 50, ideal: 70)
+                .customizationID("eta")
             TableColumn("Ratio", sortUsing: SortKey.ratio.natural) { Text(Fmt.ratio($0.ratio)).monospacedDigit() }
                 .width(min: 40, ideal: 55)
+                .customizationID("ratio")
             TableColumn("Uploaded", sortUsing: SortKey.uploaded.natural) { Text(Fmt.bytes($0.uploaded)).monospacedDigit() }
                 .width(min: 60, ideal: 80)
+                .customizationID("uploaded")
+            // Since Riptide started; hidden until shown from the header's context menu.
+            TableColumn("Session Download", sortUsing: SortKey.sessionDownloaded.natural) { row in
+                Text(row.sessionDownloaded > 0 ? Fmt.bytes(row.sessionDownloaded) : "").monospacedDigit()
+            }
+            .width(min: 60, ideal: 90)
+            .customizationID("sessionDownloaded")
+            .defaultVisibility(.hidden)
+            TableColumn("Session Upload", sortUsing: SortKey.sessionUploaded.natural) { row in
+                Text(row.sessionUploaded > 0 ? Fmt.bytes(row.sessionUploaded) : "").monospacedDigit()
+            }
+            .width(min: 60, ideal: 90)
+            .customizationID("sessionUploaded")
+            .defaultVisibility(.hidden)
             TableColumn("Seeds", sortUsing: SortKey.seeds.natural) { row in
                 Text("\(row.seeds)" + (row.swarmSeeds >= 0 ? " (\(row.swarmSeeds))" : ""))
                     .monospacedDigit()
             }
             .width(min: 55, ideal: 85)
+            .customizationID("seeds")
             TableColumn("Peers", sortUsing: SortKey.peers.natural) { row in
                 Text("\(row.peers)" + (row.swarmPeers >= 0 ? " (\(row.swarmPeers))" : ""))
                     .monospacedDigit()
             }
             .width(min: 55, ideal: 85)
+            .customizationID("peers")
+            }
+            Group {
             TableColumn("Group", sortUsing: SortKey.group.natural) { Text($0.groupName).foregroundStyle(.secondary) }
                 .width(min: 50, ideal: 90)
+                .customizationID("group")
             TableColumn("#", sortUsing: SortKey.queue.natural) { row in
                 Text(row.queuePosition == Int.max ? (row.isComplete ? "–" : "") : "\(row.queuePosition + 1)")
                     .monospacedDigit()
@@ -66,13 +97,16 @@ struct TorrentTable: View {
                                          : "Position in the download queue")
             }
             .width(min: 24, ideal: 32)
+            .customizationID("queue")
             TableColumn("Added", sortUsing: SortKey.added.natural) { Text($0.added, format: .dateTime.year().month().day()).monospacedDigit() }
                 .width(min: 70, ideal: 90)
+                .customizationID("added")
             TableColumn("Completed", sortUsing: SortKey.completed.natural) { row in
                 Text(row.completed == .distantPast ? "" : row.completed.formatted(date: .numeric, time: .shortened))
                     .monospacedDigit()
             }
             .width(min: 80, ideal: 120)
+            .customizationID("completed")
             }
         } rows: {
             ForEach(model.rows) { row in
@@ -86,6 +120,14 @@ struct TorrentTable: View {
             model.openInspector(for: ids)
         }
         .onDeleteCommand { confirmRemove = (model.selection, false) }
+        .onAppear {
+            if let saved = try? JSONDecoder().decode(TableColumnCustomization<TorrentRow>.self, from: savedColumns) {
+                columns = saved
+            }
+        }
+        .onChange(of: columns) { _, new in
+            if let data = try? JSONEncoder().encode(new) { savedColumns = data }
+        }
     }
 
     private func tint(_ a: TorrentActivity) -> Color { activityTint(a) }

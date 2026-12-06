@@ -10,10 +10,12 @@ enum ListMode: String, CaseIterable {
 enum SortKey: String, CaseIterable, Identifiable {
     // Every sortable column of the compact table, so a column click can be remembered too.
     case added, name, size, progress, status, upload, download, ratio, uploaded, seeds, peers, eta, group, queue, completed
+    case sessionDownloaded, sessionUploaded
     var id: String { rawValue }
 
     /// Keys offered in the Sort menu (detailed and grid modes).
-    static let menuCases: [SortKey] = [.added, .completed, .name, .size, .progress, .status, .upload, .download, .ratio, .uploaded, .seeds]
+    static let menuCases: [SortKey] = [.added, .completed, .name, .size, .progress, .status, .upload, .download, .ratio, .uploaded,
+                                       .sessionDownloaded, .sessionUploaded, .seeds]
 
     var label: String {
         switch self {
@@ -32,6 +34,8 @@ enum SortKey: String, CaseIterable, Identifiable {
         case .group: "Group"
         case .queue: "Queue Position"
         case .completed: "Date Completed"
+        case .sessionDownloaded: "Downloaded This Session"
+        case .sessionUploaded: "Uploaded This Session"
         }
     }
 
@@ -52,6 +56,8 @@ enum SortKey: String, CaseIterable, Identifiable {
         case .group: KeyPathComparator(\TorrentRow.groupName, order: order)
         case .queue: KeyPathComparator(\TorrentRow.queuePosition, order: order)
         case .completed: KeyPathComparator(\TorrentRow.completed, order: order)
+        case .sessionDownloaded: KeyPathComparator(\TorrentRow.sessionDownloaded, order: order)
+        case .sessionUploaded: KeyPathComparator(\TorrentRow.sessionUploaded, order: order)
         }
     }
 

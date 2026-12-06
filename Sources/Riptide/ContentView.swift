@@ -221,12 +221,23 @@ struct StatusBar: View {
     var body: some View {
         let headline = model.connectivity.headline
         HStack(spacing: 14) {
-            Label(Fmt.speedAlways(model.totalDownloadRate), systemImage: "arrow.down")
-                .foregroundStyle(.blue)
-                .frame(width: 92, alignment: .leading)
-            Label(Fmt.speedAlways(model.totalUploadRate), systemImage: "arrow.up")
-                .foregroundStyle(.green)
-                .frame(width: 92, alignment: .leading)
+            // Speed, then the payload moved since Riptide started (session counters from libtorrent).
+            HStack(spacing: 6) {
+                Label(Fmt.speedAlways(model.totalDownloadRate), systemImage: "arrow.down")
+                    .foregroundStyle(.blue)
+                    .frame(width: 92, alignment: .leading)
+                Text(Fmt.bytes(model.sessionCounters.downloadedPayload)).foregroundStyle(.secondary)
+                    .frame(minWidth: 56, alignment: .leading)
+            }
+            .help("Download speed · downloaded this session")
+            HStack(spacing: 6) {
+                Label(Fmt.speedAlways(model.totalUploadRate), systemImage: "arrow.up")
+                    .foregroundStyle(.green)
+                    .frame(width: 92, alignment: .leading)
+                Text(Fmt.bytes(model.sessionCounters.uploadedPayload)).foregroundStyle(.secondary)
+                    .frame(minWidth: 56, alignment: .leading)
+            }
+            .help("Upload speed · uploaded this session")
             if model.settings.altSpeedEnabled {
                 Label("Turtle", systemImage: "tortoise.fill").foregroundStyle(.orange)
             }

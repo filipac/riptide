@@ -123,6 +123,8 @@ struct TorrentRow: Identifiable, Hashable {
     let trackerError: String
     let isComplete: Bool
     let uploaded: Int64           // rounded to 1 MB
+    let sessionUploaded: Int64    // since Riptide started, rounded to 1 MB
+    let sessionDownloaded: Int64
     let completed: Date           // .distantPast when not finished, for sorting
 
     var stateLabel: String { statusText }
@@ -130,8 +132,10 @@ struct TorrentRow: Identifiable, Hashable {
     let noSeeding: Bool
 
     init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil,
-         noSeeding: Bool = false) {
+         noSeeding: Bool = false, session: (up: Int64, down: Int64) = (0, 0)) {
         self.noSeeding = noSeeding
+        sessionUploaded = session.up / 1_048_576 * 1_048_576
+        sessionDownloaded = session.down / 1_048_576 * 1_048_576
         id = t.id
         name = t.name
         size = t.totalWanted
@@ -220,6 +224,9 @@ final class AppModel {
     // Engine state
     private(set) var session: TorrentSession?
     private(set) var torrents: [TorrentStatus] = []
+    /// Lifetime counters when each torrent was first seen this run; the difference is "this session"
+    /// (libtorrent's own session counters reset whenever a torrent is paused).
+    @ObservationIgnored private var sessionBaseline: [String: (up: Int64, down: Int64)] = [:]
     private(set) var dhtNodes = 0
     private(set) var sessionCounters = SessionCounters()
     let sessionStart = Date()
@@ -446,6 +453,11 @@ final class AppModel {
         if debugRowChurn { measureRowChurn(old: torrents, new: sorted) }
         let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
         torrents = sorted
+        for t in sorted where sessionBaseline[t.id] == nil { sessionBaseline[t.id] = (t.uploaded, t.downloaded) }
+        if sessionBaseline.count > sorted.count {  // removed torrents start over if added again
+            let ids = Set(sorted.map(\.id))
+            sessionBaseline = sessionBaseline.filter { ids.contains($0.key) }
+        }
         updateTransferring()
         updateDownloadPriority()
         self.details = details
@@ -633,7 +645,8 @@ final class AppModel {
             TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
                        stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
                        trackerError: trackerErrors[t.id],
-                       noSeeding: library.torrents[t.id]?.noSeeding == true)
+                       noSeeding: library.torrents[t.id]?.noSeeding == true,
+                       session: sessionBaseline[t.id].map { (max(0, t.uploaded - $0.up), max(0, t.downloaded - $0.down)) } ?? (0, 0))
         }
     }
 
