@@ -8,7 +8,8 @@ basics (queue, limits, ratio), **migration from Transmission** (the owner seeds 
 ## Build, test, run
 
 ```bash
-brew install libtorrent-rasterbar      # 2.1.x; pulls boost + openssl@4
+scripts/build-libtorrent.sh             # once: static libtorrent 2.1.3 (+ scripts/patches/libtorrent) + OpenSSL 3.5 + boost headers → vendor/ (~2 min; Xcode + cmake)
+brew install libtorrent-rasterbar      # only for the fallback build (no vendor/): 2.1.x; pulls boost + openssl@4
 swift build                             # debug
 swift test                              # 29 tests: unit + real loopback swarm + importer + connectivity logic
 scripts/build-app.sh                    # release build/Riptide.app → quits running Riptide, installs to /Applications, relaunches
@@ -16,9 +17,20 @@ scripts/build-app.sh --no-install       # bundle only
 RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-only dry run on the real Transmission data
 ```
 
-- Requires macOS 27 (Homebrew's libtorrent bottle is built for 27; `Package.swift` targets `.macOS("27.0")`).
-- The bundle copies `libtorrent-rasterbar.2.1.dylib`, `libssl.4`, `libcrypto.4` into `Contents/Frameworks`, rewrites
-  them to `@rpath`, signs ad hoc. Icon is drawn by `scripts/make-icon.swift`.
+- **vendor/ build (default):** static, universal, built for macOS 14 → the app has no non-system dylibs and runs on
+  macOS 14+. `vendor/BUILD-INFO.txt` lists versions, checksums and defines. `Package.swift` puts `vendor/` first on the
+  search paths (SwiftPM caches manifests, so no `if exists` check); after deleting `vendor/` run `swift package clean`.
+- **Homebrew fallback:** `build-app.sh` copies the Homebrew dylibs (built for macOS 27) into `Contents/Frameworks`, so
+  that bundle needs macOS 27; it lacks the libtorrent patch below. Linker warnings about `vendor/lib` are expected then.
+- **libtorrent patch** (`scripts/patches/libtorrent/0001-expand-devices-prefer-exact-address.patch`, applied by
+  build-libtorrent.sh and part of its rebuild stamp): `expand_devices` tied an explicit listen address to the first
+  interface whose subnet contains it; with Ethernet and Wi-Fi on one LAN the Ethernet address got bound to Wi-Fi and
+  every outgoing connection failed with EADDRNOTAVAIL ("Can't assign requested address"). Worth upstreaming.
+- Deployment target is macOS 14 (`minimumMacOS`): stay within macOS 14 APIs or use `if #available`. `Package.swift`
+  passes the real SDK version to the linker (otherwise binaries record SDK 14 and get the old look); bundle step
+  `90-macos-versions.sh` sets `LSMinimumSystemVersion` and removes an empty Frameworks folder. Check with `vtool -show-build`.
+- Bundle step `20-appintents.sh` runs `appintentsmetadataprocessor` so Shortcuts sees the App Intents (needs Xcode and
+  Swift Build intermediates; it only warns if missing). Icon is drawn by `scripts/make-icon.swift`.
 - libtorrent's ABI defines are hard-coded in `Package.swift` (`libtorrentDefines`) because SwiftPM drops pkg-config
   `-D` flags. If Homebrew bumps libtorrent, re-check `pkg-config --cflags libtorrent-rasterbar` against them.
 - A debug binary can run outside the bundle: `RIPTIDE_STATE_DIR=/tmp/x .build/out/Products/Debug/Riptide`
@@ -36,6 +48,17 @@ Export .torrent, Edit Trackers), inspector (`SeedGoalInspectorRow`), Statistics 
 riptide:// URLs (`URLCommands`). `AppModel.addTorrent(_:group:savePath:start:filePriorities:select:)` is the
 programmatic add used by the Add sheet, watch folder, RSS and the Web API. `scripts/bundle-steps/*.sh` run during
 bundling (after assembly, before signing).
+
+State files per module (state directory): trackers.json, seedGoals.json, automation.json, notifications.json,
+webapi.json, rss.json, blocklist.json (+ Blocklist/ downloads, GeoIP), history.json, media.json, creator.json
+(trackers in the Keychain), stats.json.
+
+Module notes: tracker mirrors are grouped when hosts share a tier; passkeys are masked everywhere (`TrackerURL.masked`,
+RSS `SecretMasker`). The Web API's localhost bypass also requires a loopback Host header (DNS-rebinding). Watch
+folders move handled files to the Trash. Play raises the file to priority 6 (libtorrent ignores 1–6 in sequential mode;
+7 is random order). Created torrents skip dot-files (`CreateOptions.skipHiddenFiles`, bridge `skip_hidden`).
+`riptide://` automation commands live in Features/Shortcuts (pause-all, resume-all, turtle, prioritize-downloads, add,
+speeds… with x-callback-url).
 
 Modules: Trackers (sidebar, bulk tracker edit, remove unregistered) + SeedGoals (per-tracker H&R goals), Automation
 (watch folders, group rules, move on complete, speed schedule) + Notifications, WebAPI (qBittorrent v2 API), RSS,
@@ -151,6 +174,16 @@ Mac behind a Ubiquiti EdgeRouter X, dual-stack. Ethernet `en8` (USB 2.5G LAN, de
 (also uses 15927). Transmission (macOS app) held the 74 torrents in groups "Seriale" (~/Media/TV) and "Filme"
 (~/Media/Movies). Wi-Fi gets a new stable IPv6 + IPv4 after reconnecting.
 
+## Router integration (EdgeRouter over SSH)
+
+`TorrentKit/Network/EdgeRouterSSH.swift` parses `show configuration commands`, finds the WAN6_IN accept rule for the
+peer port (and other rules aimed at the same address) and the static IPv4 port forward, and builds EdgeOS commands
+from validated values only; `RouterSSH` runs `/usr/bin/ssh` (BatchMode, accept-new host key, user's key/config).
+Changes run as a `vyatta-cfg-cmd-wrapper` begin/…/commit/save session after the user confirms a preview
+(`RouterManager`, Settings ▸ Network ▸ Router, "Fix on Router…" on the stale warning); auto-update is opt-in.
+The owner's router: EdgeRouter X, EdgeOS v3.0.1, `ubnt@192.168.1.1` with key auth; WAN6_IN rule 51 = peer port 15927
+(rule 50 = Transmission's 64734); port-forward rule 4 for 15927 pointed at 192.168.1.198 (stale) on 2026-12-06.
+
 ## Verification hooks
 
 - `open riptide://connectivity/test` (Test Now), `riptide://connectivity/retry` (Retry listening),
@@ -174,6 +207,8 @@ interface picker (stale warning + EdgeRouter command shown); wake from sleep was
 ## Ideas / next steps
 
 - 15 FileList torrents report "Unregistered torrent" (deleted on the tracker); the owner paused them.
+- Agent follow-ups not done: Play could use piece deadlines (bridge) for true streaming; sync/maindata always sends
+  full updates; `riptide://add` adds without a sheet (decide whether to require confirmation); Resume All = Start All.
 
 - Per-group bandwidth limits (libtorrent has no per-torrent peer class API; distribute a group budget across its torrents).
 - Menu bar extra with speeds; completion notifications; watch folder; RSS.
