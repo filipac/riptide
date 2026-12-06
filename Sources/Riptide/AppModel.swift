@@ -221,7 +221,7 @@ final class AppModel {
     var searchText = ""
     /// Shared by all list modes and remembered across launches.
     var sortOrder: [KeyPathComparator<TorrentRow>] = SortKey.loadOrder() { didSet { SortKey.save(sortOrder) } }
-    var showInspector = true
+    var showInspector = false   // hidden at launch; double-click a torrent or the toolbar button shows it
     var inspectorTab: InspectorTab = .general
     private(set) var details: TorrentDetails?
     var pendingAdd: PendingAdd?
