@@ -1,0 +1,5 @@
+// Code signing for the iPad app. Put your team in Signing.local.xcconfig (git-ignored), e.g.
+//   DEVELOPMENT_TEAM = ABCDE12345
+// A free Apple ID ("Personal Team") works; such installs expire after 7 days.
+CODE_SIGN_STYLE = Automatic
+#include? "Signing.local.xcconfig"

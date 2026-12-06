@@ -1,0 +1,5 @@
+// The C bridge as a Clang module for the iPad Xcode project (SwiftPM generates the equivalent for the Mac build).
+module CRiptideBridge {
+    header "../../../Sources/CRiptideBridge/include/riptide_bridge.h"
+    export *
+}

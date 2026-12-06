@@ -1,5 +1,11 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import SwiftUI
+
+// Shared with the iPad app (iPad/project.yml lists this file).
 
 enum Fmt {
     static func bytes(_ n: Int64) -> String {
@@ -49,8 +55,14 @@ extension Color {
     }
 
     var hex: String {
+        #if canImport(AppKit)
         guard let c = NSColor(self).usingColorSpace(.sRGB) else { return "#8E8E93" }
         return String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+        #else
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return "#8E8E93" }
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+        #endif
     }
 }
 
@@ -66,8 +78,12 @@ struct CommandBlock: View {
                 .padding(8)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             Button("Copy") {
+                #if canImport(AppKit)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+                #else
+                UIPasteboard.general.string = text
+                #endif
             }
             .controlSize(.small)
         }

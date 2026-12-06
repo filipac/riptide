@@ -6,3 +6,6 @@ DerivedData/
 .DS_Store
 vendor/
 vendor-ios/
+iPad/Signing.local.xcconfig
+iPad/*.xcodeproj/
+iPad/Support/Info.plist

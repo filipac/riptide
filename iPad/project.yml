@@ -1,0 +1,101 @@
+# The iPad app. Generate the Xcode project with:  xcodegen --spec iPad/project.yml
+# Needs vendor-ios/ (scripts/build-libtorrent-ios.sh). TorrentKit and the C++ bridge are compiled here from the
+# shared sources, against the iPadOS libraries; the Mac app keeps building with SwiftPM (Package.swift).
+name: RiptidePad
+options:
+  bundleIdPrefix: app.riptide
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    # libtorrent's public ABI defines: must match how vendor-ios was built (see Package.swift libtorrentDefines).
+    GCC_PREPROCESSOR_DEFINITIONS:
+      - $(inherited)
+      - BOOST_ASIO_NO_DEPRECATED
+      - BOOST_SYSTEM_USE_UTF8
+      - TORRENT_USE_OPENSSL
+      - TORRENT_USE_LIBCRYPTO
+      - TORRENT_SSL_PEERS
+      - OPENSSL_NO_SSL2
+      - OPENSSL_NO_SSL3
+      - OPENSSL_NO_TLS1
+      - OPENSSL_NO_TLS1_1
+      - OPENSSL_NO_DTLS1
+      - TORRENT_ABI_VERSION=2
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Support/CRiptideBridge
+targets:
+  TorrentKit:
+    type: framework.static
+    platform: iOS
+    sources:
+      - path: ../Sources/TorrentKit
+      - path: ../Sources/CRiptideBridge
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.riptide.TorrentKit
+        GENERATE_INFOPLIST_FILE: YES
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../Sources/CRiptideBridge/include
+        SYSTEM_HEADER_SEARCH_PATHS: $(SRCROOT)/../vendor-ios/$(PLATFORM_NAME)/include
+        OTHER_CPLUSPLUSFLAGS: [$(OTHER_CFLAGS), -fexceptions, -Wno-deprecated-declarations]
+        SWIFT_STRICT_CONCURRENCY: complete
+  RiptidePad:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../Sources/Riptide/Formatting.swift   # shared with the Mac app
+    dependencies:
+      - target: TorrentKit
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreFoundation.framework
+      - sdk: libc++.tbd
+    settings:
+      base:
+        PRODUCT_NAME: Riptide
+        PRODUCT_BUNDLE_IDENTIFIER: app.riptide.RiptidePad
+        TARGETED_DEVICE_FAMILY: "2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../vendor-ios/$(PLATFORM_NAME)/lib
+        OTHER_LDFLAGS: [-ltorrent-rasterbar, -lssl, -lcrypto]
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: Riptide
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: Riptide
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Downloads live in Documents, shown in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: false
+        NSLocalNetworkUsageDescription: Riptide connects to peers on your network and receives torrents sent from your Mac.
+        NSBonjourServices: [_riptide._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: BitTorrent file
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [org.bittorrent.torrent]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.bittorrent.torrent
+            UTTypeDescription: BitTorrent file
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [torrent]
+              public.mime-type: [application/x-bittorrent]

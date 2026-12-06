@@ -1,0 +1,294 @@
+import Foundation
+import Observation
+import SwiftUI
+import TorrentKit
+import UIKit
+
+/// A torrent waiting in the Add sheet (opened from Files, a magnet link, or sent from a Mac).
+struct PadPendingAdd: Identifiable {
+    struct Entry: Identifiable {
+        enum Source { case file(URL), magnet(String) }
+        let id = UUID()
+        let source: Source
+        let name: String
+        let size: Int64?
+        /// Files in the .torrent (index = libtorrent's file index; pad files left out).
+        let files: [(index: Int, path: String, size: Int64)]
+        let totalFileEntries: Int
+    }
+    let id = UUID()
+    var entries: [Entry]
+    var note: String?
+    /// Peers to connect to once added (Send to from a Mac that has the data).
+    var peers: [PeerAddress] = []
+}
+
+struct PadDetails {
+    var id: String
+    var files: [TorrentFile] = []
+    var peers: [PeerInfo] = []
+    var trackers: [TrackerInfo] = []
+}
+
+/// The iPad app's engine: a libtorrent session polled once a second (like the Mac app's AppModel, much smaller).
+/// iPadOS suspends apps soon after they leave the screen, so transfers run while Riptide is open.
+@MainActor
+@Observable
+final class PadModel {
+    static let shared = PadModel()
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", downloading = "Downloading", seeding = "Seeding", paused = "Paused"
+        var id: String { rawValue }
+        func matches(_ t: TorrentStatus) -> Bool {
+            switch self {
+            case .all: true
+            case .downloading: t.activity == .downloading || t.activity == .downloadingMetadata || t.activity == .checking
+            case .seeding: t.activity == .seeding
+            case .paused: t.activity == .paused || t.activity == .queued
+            }
+        }
+    }
+    enum DetailTab: String, CaseIterable, Identifiable {
+        case files = "Files", peers = "Peers", trackers = "Trackers", info = "Info"
+        var id: String { rawValue }
+    }
+
+    private(set) var torrents: [TorrentStatus] = []
+    private(set) var details: PadDetails?
+    private(set) var engineError: String?
+    var selection: String?
+    var filter: Filter = .all
+    var detailTab: DetailTab = .files
+    var pendingAdd: PadPendingAdd?
+    var errorMessage: String?
+    var settings: EngineSettings {
+        didSet { if settings != oldValue { settingsChanged() } }
+    }
+    var keepAwake: Bool = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(keepAwake, forKey: "keepAwake"); updateIdleTimer() }
+    }
+
+    let stateDirectory: URL
+    let sharing = PadSharing()
+    @ObservationIgnored private(set) var session: TorrentSession?
+    @ObservationIgnored private let engineQueue = DispatchQueue(label: "app.riptide.pad.engine", qos: .userInitiated)
+    @ObservationIgnored private let settingsStore: JSONStore<EngineSettings>
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var tickInFlight = false
+    @ObservationIgnored private var applyTask: Task<Void, Never>?
+    @ObservationIgnored private var openFileLimit = 256
+    /// Peers from Send to, per torrent: connected once it's added, retried while it has none.
+    @ObservationIgnored private var manualPeers: [String: [PeerAddress]] = [:]
+    @ObservationIgnored private var lastPeerRetry = Date.distantPast
+
+    var visible: [TorrentStatus] {
+        torrents.filter(filter.matches).sorted { $0.addedDate > $1.addedDate }
+    }
+    var totalDownload: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
+    var totalUpload: Int { torrents.reduce(0) { $0 + $1.uploadRate } }
+    var downloadsFolder: URL { URL(fileURLWithPath: EngineSettings.platformDownloads) }
+
+    private init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        stateDirectory = support.appendingPathComponent("Riptide", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        settingsStore = JSONStore(url: stateDirectory.appendingPathComponent("settings.json"))
+        var loaded = settingsStore.load() ?? EngineSettings()
+        // The sandbox path can change between installs: always download into this install's Documents.
+        loaded.defaultSavePath = EngineSettings.platformDownloads
+        settings = loaded
+    }
+
+    // MARK: Engine
+
+    func start() {
+        guard session == nil else { return }
+        openFileLimit = ProcessLimits.raiseOpenFileLimit()
+        do {
+            let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
+                                       settings: libtorrentSettings())
+            session = s
+            _ = s.restoreSavedTorrents()
+            repairSavePaths(s)
+        } catch {
+            engineError = error.localizedDescription
+            return
+        }
+        sharing.start(model: self)
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { PadModel.shared.tick() }
+        }
+        tick()
+    }
+
+    private func libtorrentSettings() -> [String: String] {
+        settings.libtorrentSettings(listenInterfaces: settings.listenInterfaces(snapshot: NetworkInspector.snapshot()),
+                                    openFileLimit: openFileLimit)
+    }
+
+    private func settingsChanged() {
+        try? settingsStore.save(settings)
+        applyTask?.cancel()
+        applyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, !Task.isCancelled else { return }
+            try? self.session?.apply(settings: self.libtorrentSettings())
+        }
+    }
+
+    /// iPadOS may give the app a new sandbox path on reinstall (weekly with a free developer account); the
+    /// downloads moved with it, so point torrents saved under an old …/Documents at the current one.
+    private func repairSavePaths(_ s: TorrentSession) {
+        let docs = EngineSettings.platformDownloads
+        for t in s.statuses() where !t.savePath.hasPrefix(docs) {
+            guard let range = t.savePath.range(of: "/Documents") else { continue }
+            let rest = t.savePath[range.upperBound...]
+            s.resetSavePath(t.id, to: docs + rest)
+        }
+    }
+
+    private func tick() {
+        guard let session, !tickInFlight else { return }
+        tickInFlight = true
+        let inspected = selection
+        let tab = detailTab
+        engineQueue.async {
+            let statuses = session.statuses()
+            _ = session.pollEvents()
+            var details: PadDetails?
+            if let inspected {
+                var d = PadDetails(id: inspected)
+                switch tab {
+                case .files: d.files = session.files(inspected)
+                case .peers: d.peers = session.peers(inspected)
+                case .trackers: d.trackers = session.trackers(inspected)
+                case .info: break
+                }
+                details = d
+            }
+            Task { @MainActor in
+                let model = PadModel.shared
+                model.tickInFlight = false
+                model.torrents = statuses
+                model.details = details
+                model.retryManualPeers()
+                model.updateIdleTimer()
+            }
+        }
+    }
+
+    /// Before iPadOS suspends the app: save resume data so nothing is lost.
+    func enteredBackground() {
+        guard let session else { return }
+        let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+        engineQueue.async {
+            session.saveResumeData(onlyIfModified: true)
+            Thread.sleep(forTimeInterval: 1.5)  // let libtorrent write the files
+            DispatchQueue.main.async { MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(task) } }
+        }
+    }
+
+    private func updateIdleTimer() {
+        let downloading = torrents.contains { $0.activity == .downloading && !$0.isPaused }
+        UIApplication.shared.isIdleTimerDisabled = keepAwake && downloading
+    }
+
+    // MARK: Adding
+
+    /// A .torrent from Files / another app, or a magnet link.
+    func open(_ url: URL) {
+        if url.scheme == "magnet" {
+            queueAdd([magnetEntry(url.absoluteString)])
+            return
+        }
+        guard url.isFileURL else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Keep a private copy: the original may be in another app's sandbox or the Inbox.
+        let inbox = stateDirectory.appendingPathComponent("Incoming", isDirectory: true)
+        try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let copy = inbox.appendingPathComponent(UUID().uuidString + ".torrent")
+        do {
+            try FileManager.default.copyItem(at: url, to: copy)
+            if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+            queueAdd([try fileEntry(copy)])
+        } catch {
+            errorMessage = "Couldn't open \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    func fileEntry(_ url: URL) throws -> PadPendingAdd.Entry {
+        let info = try TorrentSession.readTorrentInfo(url)
+        let raw = (try? TorrentSession.readTorrentFiles(url)) ?? []
+        let files = raw.enumerated().compactMap { i, f in f.size < 0 ? nil : (index: i, path: f.path, size: f.size) }
+        return .init(source: .file(url), name: info.name, size: info.totalSize, files: files, totalFileEntries: raw.count)
+    }
+
+    func magnetEntry(_ link: String) -> PadPendingAdd.Entry {
+        let name = URLComponents(string: link)?.queryItems?.first { $0.name == "dn" }?.value ?? "Magnet link"
+        return .init(source: .magnet(link), name: name, size: nil, files: [], totalFileEntries: 0)
+    }
+
+    func queueAdd(_ entries: [PadPendingAdd.Entry], note: String? = nil, peers: [PeerAddress] = []) {
+        guard !entries.isEmpty else { return }
+        if var existing = pendingAdd {
+            existing.entries += entries
+            existing.peers += peers
+            if let note { existing.note = note }
+            pendingAdd = existing
+        } else {
+            pendingAdd = PadPendingAdd(entries: entries, note: note, peers: peers)
+        }
+    }
+
+    /// `skipped`: per entry, libtorrent file indices not to download.
+    func add(_ pending: PadPendingAdd, start: Bool, skipped: [UUID: Set<Int>]) {
+        guard let session else { return }
+        for e in pending.entries {
+            let source: TorrentSession.AddRequest.Source = switch e.source {
+            case .file(let url): .torrentFile(url)
+            case .magnet(let link): .magnet(link)
+            }
+            var request = TorrentSession.AddRequest(source: source, savePath: settings.defaultSavePath)
+            request.startMode = start ? .queued : .paused
+            if let skip = skipped[e.id], !skip.isEmpty {
+                request.filePriorities = (0..<max(e.totalFileEntries, e.files.count)).map { skip.contains($0) ? 0 : 4 }
+            }
+            do {
+                let result = try session.add(request)
+                if !pending.peers.isEmpty { manualPeers[result.id] = pending.peers; lastPeerRetry = .distantPast }
+                selection = result.id
+            } catch {
+                errorMessage = "Couldn't add \(e.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func retryManualPeers() {
+        let now = Date()
+        guard !manualPeers.isEmpty, now.timeIntervalSince(lastPeerRetry) >= 20, let session else { return }
+        lastPeerRetry = now
+        for (id, peers) in manualPeers {
+            guard let t = torrents.first(where: { $0.id == id }) else { continue }
+            if t.hasMetadata && t.remaining == 0 { manualPeers[id] = nil; continue }
+            guard !t.isPaused, t.connectedPeers == 0 else { continue }
+            for p in peers { session.connectPeer(id, ip: p.host, port: p.port) }
+        }
+    }
+
+    // MARK: Actions
+
+    func pause(_ id: String) { session?.pause(id) }
+    func resume(_ id: String) { session?.resume(id) }
+    func remove(_ id: String, deleteData: Bool) {
+        session?.remove(id, deleteFiles: deleteData)
+        if selection == id { selection = nil }
+        manualPeers[id] = nil
+    }
+    func pauseAll() { torrents.forEach { session?.pause($0.id) } }
+    func resumeAll() { torrents.forEach { session?.resume($0.id) } }
+    func setFilePriority(_ id: String, file: Int, priority: Int) { session?.setFilePriority(id, file: file, priority: priority) }
+    func status(_ id: String) -> TorrentStatus? { torrents.first { $0.id == id } }
+    func magnet(_ id: String) -> String? { session?.magnetURI(id) }
+}
