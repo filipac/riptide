@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
 
     var body: some View {
@@ -74,6 +75,7 @@ struct ContentView: View {
         }
         .task {
             model.openSettingsAction = { openSettings() }
+            model.openStatsAction = { openWindow(id: "stats") }
             offerTransmissionImportOnce()
         }
     }

@@ -3,6 +3,7 @@ import TorrentKit
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var model = model
@@ -57,6 +58,21 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button { openWindow(id: "stats") } label: {
+                HStack {
+                    Label("Statistics", systemImage: "chart.bar.xaxis")
+                    Spacer()
+                    Text("ratio \(Fmt.ratio(Statistics.totals(model.torrents).ratio))")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .help("Transfer statistics (⌥⌘S)")
+        }
     }
 
     /// Dragging one selected row drags the whole selection.

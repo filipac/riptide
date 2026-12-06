@@ -181,6 +181,13 @@ final class AppModel {
     private(set) var session: TorrentSession?
     private(set) var torrents: [TorrentStatus] = []
     private(set) var dhtNodes = 0
+    private(set) var sessionCounters = SessionCounters()
+    let sessionStart = Date()
+    private(set) var allTime: AllTimeStats
+    let transmissionHistory = TransferHistory.transmission()
+    @ObservationIgnored private let statsStore: JSONStore<AllTimeStats>
+    @ObservationIgnored private var lastActiveAccounting = Date()
+    @ObservationIgnored private var lastStatsSave = Date()
     private(set) var listenFailures: [ListenFailure] = []
     private(set) var mapping: MappingStatus
     private(set) var externalIPv4: String?
@@ -207,6 +214,7 @@ final class AppModel {
     let connectivity = ConnectivityMonitor()
     /// SwiftUI's openSettings, handed over by the main window (AppKit's showSettingsWindow: doesn't reach the Settings scene).
     @ObservationIgnored var openSettingsAction: (() -> Void)?
+    @ObservationIgnored var openStatsAction: (() -> Void)?
     let stateDirectory: URL
     private let settingsStore: JSONStore<EngineSettings>
     private let libraryStore: JSONStore<LibraryState>
@@ -225,6 +233,8 @@ final class AppModel {
             ?? support.appendingPathComponent("Riptide", isDirectory: true)
         settingsStore = JSONStore(url: stateDirectory.appendingPathComponent("settings.json"))
         libraryStore = JSONStore(url: stateDirectory.appendingPathComponent("library.json"))
+        statsStore = JSONStore(url: stateDirectory.appendingPathComponent("stats.json"))
+        allTime = statsStore.load() ?? AllTimeStats()
         settings = settingsStore.load() ?? EngineSettings()
         library = libraryStore.load() ?? LibraryState()
         mapping = MappingStatus(enabled: false)
@@ -242,6 +252,8 @@ final class AppModel {
             let s = try TorrentSession(stateDirectory: stateDirectory.appendingPathComponent("engine", isDirectory: true),
                                        settings: libtorrentSettings())
             session = s
+            allTime.beginSession()
+            saveStats()
             let restored = s.restoreSavedTorrents()
             for failure in restored.failed { log("Couldn't restore \(failure.file): \(failure.error)") }
             for id in restored.restored { applyPeerLimits(to: id) }
@@ -261,6 +273,8 @@ final class AppModel {
         timer?.invalidate()
         applyTask?.cancel()
         flushPendingSettings()
+        allTime.activeSeconds += Date().timeIntervalSince(lastActiveAccounting)
+        saveStats()
         saveLibrary()
         session?.close()
     }
@@ -337,7 +351,7 @@ final class AppModel {
         tickInFlight = true
         let inspected = showInspector && selection.count == 1 ? selection.first : nil
         let tab = inspectorTab
-        let wantStats = Int(Date().timeIntervalSince1970) % 5 == 0
+        let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
         engineQueue.async {
             if wantStats { session.requestStats() }
             let statuses = session.statuses()
@@ -446,8 +460,14 @@ final class AppModel {
             log("Moved \(name(of: id)) to \(path)")
         case .storageMoveFailed(let id, let message):
             errorMessage = "Couldn't move \(name(of: id)): \(message)"
-        case .sessionStats(let nodes):
-            dhtNodes = nodes
+        case .sessionStats(let c):
+            dhtNodes = c.dhtNodes
+            sessionCounters = c
+            allTime.absorb(c)
+            let now = Date()
+            allTime.activeSeconds += now.timeIntervalSince(lastActiveAccounting)
+            lastActiveAccounting = now
+            if now.timeIntervalSince(lastStatsSave) > 60 { saveStats() }
         }
     }
 
@@ -624,11 +644,15 @@ final class AppModel {
         return .init(source: .magnet(link), name: name, size: nil, error: nil)
     }
 
-    /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab> — for scripting and verification.
+    /// riptide://connectivity/test, riptide://connectivity/retry, riptide://settings/<tab>, riptide://stats
+    /// — for scripting and verification.
     private func handleCommand(_ url: URL) {
         switch (url.host, url.path) {
         case ("connectivity", "/test"): connectivity.schedule(.manual, after: 0)
         case ("connectivity", "/retry"): retryListening()
+        case ("stats", _):
+            NSApp.activate()
+            openStatsAction?()
         case ("settings", let path):
             UserDefaults.standard.set(path.isEmpty ? "general" : String(path.dropFirst()), forKey: "settingsTab")
             NSApp.activate()
@@ -694,6 +718,11 @@ final class AppModel {
     }
 
     // MARK: Library
+
+    func saveStats() {
+        lastStatsSave = Date()
+        try? statsStore.save(allTime)
+    }
 
     func saveLibrary() {
         do { try libraryStore.save(library) } catch { log("Couldn't save library: \(error.localizedDescription)") }

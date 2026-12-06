@@ -363,7 +363,15 @@ extension EngineEvent {
         case Int32(RT_EVENT_EXTERNAL_IP): self = .externalAddress(address)
         case Int32(RT_EVENT_STORAGE_MOVED): self = .storageMoved(id: id, path: message)
         case Int32(RT_EVENT_STORAGE_MOVE_FAILED): self = .storageMoveFailed(id: id, message: message)
-        case Int32(RT_EVENT_SESSION_STATS): self = .sessionStats(dhtNodes: Int(e.value))
+        case Int32(RT_EVENT_SESSION_STATS):
+            var c = SessionCounters()
+            c.dhtNodes = Int(e.value)
+            c.uploadedPayload = e.sent_payload
+            c.downloadedPayload = e.recv_payload
+            c.uploadedTotal = e.sent_total
+            c.downloadedTotal = e.recv_total
+            c.connectedPeers = Int(e.peers_connected)
+            self = .sessionStats(c)
         default: return nil
         }
     }

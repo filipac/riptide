@@ -268,3 +268,45 @@ func realTransmissionPlan() throws {
     print("REAL PLAN warnings: \(plan.warnings)")
     #expect(plan.items.count > 0)
 }
+
+struct StatisticsTests {
+    @Test func allTimeAbsorbsCumulativeCountersAcrossSessions() {
+        var s = AllTimeStats()
+        s.beginSession()
+        var c = SessionCounters()
+        c.uploadedPayload = 100; c.downloadedPayload = 40
+        s.absorb(c)
+        c.uploadedPayload = 250
+        s.absorb(c)
+        #expect(s.uploaded == 250 && s.downloaded == 40)
+        s.beginSession()                      // new engine: counters restart at 0
+        c.uploadedPayload = 10; c.downloadedPayload = 0
+        s.absorb(c)
+        #expect(s.uploaded == 260 && s.downloaded == 40 && s.sessions == 2)
+        #expect(s.ratio == 6.5)
+    }
+
+    @Test func libraryTotalsAndGroups() {
+        var lib = LibraryState()
+        let tv = lib.ensureGroup(named: "TV")
+        lib.assign(["a"], to: tv)
+        let a = TorrentStatus(id: "a", name: "A", rawState: 5, isSeeding: true, totalWanted: 100, totalWantedDone: 100, uploaded: 300, downloaded: 0)
+        let b = TorrentStatus(id: "b", name: "B", rawState: 5, isSeeding: true, totalWanted: 50, totalWantedDone: 50, uploaded: 25, downloaded: 50)
+        let t = Statistics.totals([a, b], transferring: ["a"])
+        #expect(t.torrents == 2 && t.size == 150 && t.uploaded == 325 && t.downloaded == 150 && t.transferringNow == 1)
+        #expect(abs(t.ratio - 325.0 / 150.0) < 1e-9)
+        let g = Statistics.byGroup([a, b], library: lib)
+        #expect(g.map { $0.group?.name ?? "-" } == ["TV", "-"])
+        #expect(Statistics.topUploaders([b, a]).first?.id == "a")
+    }
+
+    @Test func readsTransmissionStatsFile() throws {
+        let dir = try makeTempDir("trstats")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(#"{"downloaded-bytes": 1634868965915, "files-added": 345, "seconds-active": 4946115, "session-count": 52, "uploaded-bytes": 7552620612455}"#.utf8)
+            .write(to: dir.appendingPathComponent("stats.json"))
+        let h = try #require(TransferHistory.transmission(directory: dir))
+        #expect(h.uploaded == 7_552_620_612_455 && h.sessions == 52)
+        #expect(abs(h.ratio - 4.6197) < 0.001)
+    }
+}

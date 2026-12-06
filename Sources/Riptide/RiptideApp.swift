@@ -18,6 +18,12 @@ struct RiptideApp: App {
         .defaultSize(width: 1280, height: 760)
         .commands { RiptideCommands(model: model) }
 
+        Window("Statistics", id: "stats") {
+            StatsView()
+                .environment(model)
+        }
+        .defaultSize(width: 880, height: 760)
+
         Settings {
             SettingsView()
                 .environment(model)
@@ -81,6 +87,8 @@ struct RiptideCommands: Commands {
                 set: { model.settings.altSpeedEnabled = $0 }))
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Divider()
+            Button("Statistics") { openWindow(id: "stats") }
+                .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Test Connectivity") { model.connectivity.testNow() }
         }
     }

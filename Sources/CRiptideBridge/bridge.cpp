@@ -50,6 +50,7 @@ struct rt_session {
     std::mutex mu;
     std::unordered_map<std::string, lt::torrent_handle> torrents;
     int dht_nodes_idx = -1;
+    int sent_payload_idx = -1, recv_payload_idx = -1, sent_idx = -1, recv_idx = -1, peers_idx = -1;
 };
 
 namespace {
@@ -236,6 +237,11 @@ rt_session *rt_session_create(const char *state_dir, const rt_settings *settings
 
         s->ses = std::make_unique<lt::session>(std::move(params));
         s->dht_nodes_idx = lt::find_metric_idx("dht.dht_nodes");
+        s->sent_payload_idx = lt::find_metric_idx("net.sent_payload_bytes");
+        s->recv_payload_idx = lt::find_metric_idx("net.recv_payload_bytes");
+        s->sent_idx = lt::find_metric_idx("net.sent_bytes");
+        s->recv_idx = lt::find_metric_idx("net.recv_bytes");
+        s->peers_idx = lt::find_metric_idx("peer.num_peers_connected");
         return s.release();
     } catch (std::exception const &e) {
         set_err(err, err_len, e.what());
@@ -782,8 +788,15 @@ void rt_session_poll_events(rt_session *s, void *ctx, rt_event_cb cb) {
         } else if (auto const *t = lt::alert_cast<lt::session_stats_alert>(a)) {
             ev.type = RT_EVENT_SESSION_STATS;
             auto const counters = t->counters();
-            if (s->dht_nodes_idx >= 0 && s->dht_nodes_idx < static_cast<int>(counters.size()))
-                ev.value = counters[s->dht_nodes_idx];
+            auto const metric = [&](int idx) -> int64_t {
+                return idx >= 0 && idx < static_cast<int>(counters.size()) ? counters[idx] : 0;
+            };
+            ev.value = metric(s->dht_nodes_idx);
+            ev.sent_payload = metric(s->sent_payload_idx);
+            ev.recv_payload = metric(s->recv_payload_idx);
+            ev.sent_total = metric(s->sent_idx);
+            ev.recv_total = metric(s->recv_idx);
+            ev.peers_connected = metric(s->peers_idx);
         } else {
             continue;
         }

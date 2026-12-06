@@ -224,7 +224,18 @@ public enum EngineEvent: Sendable, Equatable {
     case externalAddress(String)
     case storageMoved(id: String, path: String)
     case storageMoveFailed(id: String, message: String)
-    case sessionStats(dhtNodes: Int)
+    case sessionStats(SessionCounters)
+}
+
+/// libtorrent session counters, cumulative since the engine started.
+public struct SessionCounters: Sendable, Equatable, Codable {
+    public var dhtNodes = 0
+    public var uploadedPayload: Int64 = 0
+    public var downloadedPayload: Int64 = 0
+    public var uploadedTotal: Int64 = 0
+    public var downloadedTotal: Int64 = 0
+    public var connectedPeers = 0
+    public init() {}
 }
 
 public enum EngineError: Error, LocalizedError, Equatable {
