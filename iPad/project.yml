@@ -88,9 +88,11 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # Downloads live in Documents, shown in the Files app.
+        # Downloads live in Documents, shown in Files ▸ On My iPhone/iPad ▸ Riptide. Files only lists the folder
+        # with BOTH keys on (without the second it stayed hidden). Opened .torrent files are then handed over in
+        # place; PadModel.open(_:) copies them with security-scoped access.
         UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: false
+        LSSupportsOpeningDocumentsInPlace: true
         NSLocalNetworkUsageDescription: Riptide connects to peers on your network and receives torrents sent from your Mac.
         NSBonjourServices: [_riptide._tcp]
         # Continued processing tasks (finishing downloads in the background), one identifier per request.
