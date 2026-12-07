@@ -1,10 +1,11 @@
 #!/bin/bash
-# Builds the iPad app and installs it on a paired iPad (cable or network), then relaunches it.
+# Builds the iPad/iPhone app and installs it on a paired device (cable or network), then relaunches it.
 # With a free Apple ID the install expires after 7 days: run this again to renew it.
 #
 #   scripts/build-ipad.sh                 # the first paired iPad that's connected
+#   scripts/build-ipad.sh --iphone        # the first paired iPhone (it's one universal app)
 #   IPAD=<udid> scripts/build-ipad.sh     # a specific device (xcrun devicectl list devices)
-#   scripts/build-ipad.sh --simulator     # build for the iPad simulator only
+#   scripts/build-ipad.sh --simulator     # build for the simulator only
 #
 # Needs: Xcode, xcodegen (brew install xcodegen), iPad/Signing.local.xcconfig with DEVELOPMENT_TEAM = <team id>
 # (a Personal Team works), and on the iPad: Developer Mode on, and the developer certificate trusted once
@@ -26,8 +27,10 @@ if [ "${1:-}" = "--simulator" ]; then
   exit 0
 fi
 
-DEVICE="${IPAD:-$(xcrun devicectl list devices 2>/dev/null | awk '/iPad/ && /physical/ && /connected|available/ {for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')}"
-[ -n "$DEVICE" ] || { echo "No connected iPad: pair it in Xcode (Window ▸ Devices and Simulators) and keep it on the same network." >&2; exit 1; }
+KIND=iPad
+[ "${1:-}" = "--iphone" ] && KIND=iPhone
+DEVICE="${IPAD:-$(xcrun devicectl list devices 2>/dev/null | awk -v kind="$KIND" '$0 ~ kind && /physical/ && /connected|available/ {for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')}"
+[ -n "$DEVICE" ] || { echo "No connected ${KIND}: pair it in Xcode (Window ▸ Devices and Simulators) and keep it on the same network." >&2; exit 1; }
 
 echo "Building for ${DEVICE}…"
 xcodebuild -project "$ROOT/iPad/RiptidePad.xcodeproj" -scheme RiptidePad -configuration Release \
@@ -39,5 +42,5 @@ APP="$DD/Build/Products/Release-iphoneos/Riptide.app"
 echo "Installing…"
 xcrun devicectl device install app --device "$DEVICE" "$APP" >/dev/null
 xcrun devicectl device process launch --terminate-existing --device "$DEVICE" app.riptide.RiptidePad >/dev/null \
-  && echo "Installed and launched Riptide on the iPad." \
+  && echo "Installed and launched Riptide on the ${KIND}." \
   || echo "Installed. If it doesn't open: Settings ▸ General ▸ VPN & Device Management ▸ trust the developer certificate."

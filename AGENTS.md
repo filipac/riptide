@@ -42,7 +42,7 @@ RIPTIDE_REAL_TRANSMISSION=1 swift test --filter realTransmissionPlan   # read-on
 - A debug binary can run outside the bundle: `RIPTIDE_STATE_DIR=/tmp/x .build/out/Products/Debug/Riptide`
   (use a scratch state dir so you don't touch the owner's real data).
 
-## iPad app (iPad/)
+## iPad and iPhone app (iPad/)
 
 Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with `scripts/build-ipad.sh`).
 - **Build:** `scripts/build-libtorrent-ios.sh` (static libtorrent + OpenSSL for iphoneos/iphonesimulator into
@@ -86,6 +86,19 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   updated every 5 s, `staleDate` 60 s → "Paused until Riptide is open" once iPadOS suspends the app. Leftovers from
   a killed run are ended at launch. Setting "Show downloads on the Lock Screen" (`liveActivity`). Verified on the
   iPad (both cards appeared before the one-card rule). The free team provisions the extension automatically.
+- **iPhone:** the same universal app (TARGETED_DEVICE_FAMILY 1,2, bundle id still app.riptide.RiptidePad so the
+  iPad keeps its data); `scripts/build-ipad.sh --iphone` installs on the paired iPhone (the owner's iPhone 17 Pro
+  Max, iOS 27.3). `ThisDevice` names the device in user-facing text; the filter segments get short names on iPhone.
+  The split view collapses to a stack by itself. Checked in the iPhone 18 Pro simulator (iOS 27.0); installed on
+  the iPhone on 2026-12-07. A free team allows 3 apps per device: the owner chose to remove dev.pacurar.mirror.ios
+  for Riptide (workoutadder and housecapture remain). The first launch right after install can fail with "profile
+  has not been explicitly trusted" while iOS verifies the app; launching again works.
+- **Cellular** (`settings.allowCellular`, default on; Settings ▸ Network ▸ Use cellular data): libtorrent's outgoing
+  TCP isn't bound to the listen addresses but follows the system's default route, so Wi-Fi-only listening alone
+  wouldn't keep it off cellular. Off → `EngineSettings.mobileNetworking` listens only on Wi-Fi/wired (never the
+  all-interfaces fallback; "" when there's none) and sets `outgoing_interfaces` to that interface, so connections
+  fail instead of using cellular; the status bar shows "Waiting for Wi-Fi". An `NWPathMonitor` re-applies listen /
+  outgoing interfaces on every network change (before, the iOS app kept its launch-time addresses).
 - **Log:** `PadLog` writes riptide.log in the app's Application Support/Riptide (background task, Live Activity,
   restore); read it with `xcrun devicectl device copy from --domain-type appDataContainer --domain-identifier
   app.riptide.RiptidePad --source "Library/Application Support/Riptide/riptide.log" --destination … --device <udid>`.

@@ -89,7 +89,7 @@ private struct TorrentList: View {
         @Bindable var model = model
         List(selection: Binding(get: { model.selection }, set: { model.selection = $0; if $0 != nil { model.showingMap = false } })) {
             Picker("Show", selection: $model.filter) {
-                ForEach(PadModel.Filter.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(PadModel.Filter.allCases) { Text($0.shortTitle).tag($0) }
             }
             .pickerStyle(.segmented)
             .listRowSeparator(.hidden)
@@ -127,7 +127,7 @@ private struct TorrentList: View {
                 Button("Remove and Delete Data", role: .destructive) { model.remove(id, deleteData: true) }
             }
         } message: {
-            Text("“Remove” keeps the downloaded files in Files ▸ On My iPad ▸ Riptide.")
+            Text("“Remove” keeps the downloaded files in Files ▸ On My \(ThisDevice.model) ▸ Riptide.")
         }
     }
 }
@@ -183,6 +183,9 @@ private struct StatusStrip: View {
             Label(Fmt.speedAlways(model.totalDownloadRate), systemImage: "arrow.down").foregroundStyle(.blue)
             Label(Fmt.speedAlways(model.totalUploadRate), systemImage: "arrow.up").foregroundStyle(.green)
             Spacer()
+            if model.waitingForWiFi {
+                Label("Waiting for Wi-Fi", systemImage: "wifi.slash").foregroundStyle(.orange)
+            }
             if model.keepAwake && model.torrents.contains(where: { $0.activity == .downloading }) {
                 Image(systemName: "sun.max").foregroundStyle(.orange).help("Keeping the screen awake while downloading")
             }
@@ -398,7 +401,7 @@ private struct PadAddSheet: View {
                 if !model.sharing.devices.isEmpty {
                     Section {
                         Picker("Download on", selection: $target) {
-                            Label("This iPad", systemImage: "ipad").tag(String?.none)
+                            Label("This \(ThisDevice.model)", systemImage: ThisDevice.symbol).tag(String?.none)
                             ForEach(model.sharing.devices) { d in Label(d.name, systemImage: "laptopcomputer").tag(String?.some(d.id)) }
                         }
                     } footer: {
@@ -470,7 +473,7 @@ private struct PadSettings: View {
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Any folder in Files works, including external drives; torrents already added stay where they are. When you start a download, iPadOS lets it continue after you leave Riptide and shows its progress; it may still stop it early. Without that, the Lock Screen shows Riptide's own card with progress, speed and time left (and when downloads paused). Seeding only runs while Riptide is open.")
+                    Text("Any folder in Files works, including external drives; torrents already added stay where they are. When you start a download, \(ThisDevice.system) lets it continue after you leave Riptide and shows its progress; it may still stop it early. Without that, the Lock Screen shows Riptide's own card with progress, speed and time left (and when downloads paused). Seeding only runs while Riptide is open.")
                 }
                 Section("Speed") {
                     Toggle("Limit download speed", isOn: $model.settings.downloadLimitEnabled)
@@ -482,7 +485,8 @@ private struct PadSettings: View {
                         Stepper("\(model.settings.uploadLimitKBps) KB/s", value: $model.settings.uploadLimitKBps, in: 10...100_000, step: 100)
                     }
                 }
-                Section("Network") {
+                Section {
+                    Toggle("Use cellular data", isOn: $model.settings.allowCellular)
                     LabeledContent("Peer port") {
                         TextField("Port", value: $model.settings.peerPort, format: .number.grouping(.never))
                             .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 100)
@@ -495,15 +499,19 @@ private struct PadSettings: View {
                         ForEach(ClientIdentity.presets) { Text($0.title).tag($0.id) }
                     }
                     Toggle("Show as Riptide to devices on your network", isOn: $model.settings.riptideOnLAN)
+                } header: {
+                    Text("Network")
+                } footer: {
+                    Text("With cellular data off, Riptide only transfers over Wi-Fi (or a wired adapter) and waits while there's none.")
                 }
                 Section {
                     Toggle("Receive torrents from your Mac", isOn: $sharing.receiveEnabled)
                     LabeledContent("Name") {
-                        TextField("iPad", text: $sharing.deviceName).multilineTextAlignment(.trailing)
+                        TextField(ThisDevice.model, text: $sharing.deviceName).multilineTextAlignment(.trailing)
                     }
                     LabeledContent("Status", value: sharing.status)
                 } header: {
-                    Text("Send to iPad")
+                    Text("Send to \(ThisDevice.model)")
                 } footer: {
                     Text("On the Mac, right-click torrents ▸ Send to, or use the toolbar's Send button.")
                 }

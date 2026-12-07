@@ -1,4 +1,4 @@
-# The iPad app. Generate the Xcode project with:  xcodegen --spec iPad/project.yml
+# The iPad and iPhone app (one universal app). Generate the Xcode project with:  xcodegen --spec iPad/project.yml
 # Needs vendor-ios/ (scripts/build-libtorrent-ios.sh). TorrentKit and the C++ bridge are compiled here from the
 # shared sources, against the iPadOS libraries; the Mac app keeps building with SwiftPM (Package.swift).
 name: RiptidePad
@@ -66,7 +66,7 @@ targets:
       base:
         PRODUCT_NAME: Riptide
         PRODUCT_BUNDLE_IDENTIFIER: app.riptide.RiptidePad
-        TARGETED_DEVICE_FAMILY: "2"
+        TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/../vendor-ios/$(PLATFORM_NAME)/lib
@@ -79,6 +79,10 @@ targets:
         CFBundleDisplayName: Riptide
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations~iphone:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
@@ -124,7 +128,7 @@ targets:
       base:
         PRODUCT_NAME: RiptideLiveActivity
         PRODUCT_BUNDLE_IDENTIFIER: app.riptide.RiptidePad.LiveActivity
-        TARGETED_DEVICE_FAMILY: "2"
+        TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: YES

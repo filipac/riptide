@@ -124,8 +124,21 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     /// Peers on the local network (your own devices) see "Riptide/<version>" as the client name in the handshake;
     /// trackers and internet peers keep `identity`. The peer ID is per torrent, so it keeps the identity's prefix.
     public var riptideOnLAN = true
+    /// iPhone / cellular iPad: peers may use cellular data. Off = Wi-Fi (or wired) only; see `mobileNetworking`.
+    public var allowCellular = true
 
     public init() {}
+
+    /// iOS: listen and outgoing interfaces. With cellular allowed it's the usual automatic choice (Wi-Fi when it
+    /// has an address, else all interfaces, cellular included). With cellular off, nothing listens without Wi-Fi
+    /// and outgoing TCP is bound to the Wi-Fi interface: libtorrent's outgoing TCP otherwise follows the system's
+    /// default route, so restricting the listen addresses alone wouldn't keep it off cellular. Bound to a down
+    /// interface, connections fail instead of falling over to cellular.
+    public func mobileNetworking(snapshot: NetworkSnapshot) -> (listen: String, outgoing: String, waitingForWiFi: Bool) {
+        guard !allowCellular else { return (listenInterfaces(snapshot: snapshot), "", false) }
+        let listen = listenInterfaces(snapshot: snapshot, requireInterface: true)
+        return (listen, snapshot.primaryInterface ?? "en0", listen.isEmpty)
+    }
 
     /// The client name for local peers (`TorrentSession.setLANClientName`), nil when off.
     public func lanClientName(appVersion: String?) -> String? {
@@ -139,11 +152,14 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     ///   - listenInterfaces: from `listenInterfaces(snapshot:)` (depends on the Mac's current addresses).
     ///   - openFileLimit: the process's RLIMIT_NOFILE; "unlimited" connections are capped below it.
     ///   - downloadsActive: something is downloading right now (enables the prioritize-downloads cap).
+    /// - outgoingInterfaces: interfaces outgoing TCP connections are bound to ("" = the system's choice).
     public func libtorrentSettings(listenInterfaces: String, openFileLimit: Int, downloadsActive: Bool = false,
-                                   lanUploadActive: Bool = false, fastStats: Bool = false) -> [String: String] {
+                                   lanUploadActive: Bool = false, fastStats: Bool = false,
+                                   outgoingInterfaces: String = "") -> [String: String] {
         var s: [String: String] = [:]
         func set(_ k: String, _ v: Int) { s[k] = String(v) }
         func set(_ k: String, _ v: Bool) { s[k] = v ? "true" : "false" }
+        s["outgoing_interfaces"] = outgoingInterfaces
 
         // Identity
         s.merge(identity.libtorrentSettings) { $1 }
@@ -261,10 +277,12 @@ public struct EngineSettings: Codable, Equatable, Sendable {
 
     /// libtorrent `listen_interfaces` for the current addresses. Addresses are literal so that
     /// stable-only IPv6 and single-interface binding work; re-evaluate whenever addresses change.
-    public func listenInterfaces(snapshot: NetworkSnapshot) -> String {
+    /// `requireInterface`: never fall back to all interfaces ("" = listen nowhere), for Wi-Fi-only mode on iOS.
+    public func listenInterfaces(snapshot: NetworkSnapshot, requireInterface: Bool = false) -> String {
         let port = peerPort
         func v6(_ a: String) -> String { "[\(a)]:\(port)" }
         guard let iface = resolvedInterface(in: snapshot) else {
+            if requireInterface { return "" }
             var parts = ["0.0.0.0:\(port)"]
             switch ipv6Mode {
             case .allAddresses: parts.append("[::]:\(port)")
@@ -284,7 +302,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         case .disabled: break
         }
         // An interface without addresses (just went down): stay reachable until the next change.
-        return parts.isEmpty ? "0.0.0.0:\(port)" : parts.joined(separator: ",")
+        if parts.isEmpty { return requireInterface ? "" : "0.0.0.0:\(port)" }
+        return parts.joined(separator: ",")
     }
 
     /// Per-torrent limits applied through the torrent handle (-1 = unlimited).
@@ -306,7 +325,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
              perTorrentUploadSlots
         case peerPort, portMappingEnabled, ipv6Mode, utpEnabled, dhtEnabled, lsdEnabled, encryption
         case networkInterface, edgeRouterRuleset, edgeRouterRuleNumber, routerHost, routerUser, routerPort, routerAutoFixIPv6
-        case performance, identity, riptideOnLAN
+        case performance, identity, riptideOnLAN, allowCellular
     }
 
     public init(from decoder: Decoder) throws {
@@ -368,6 +387,7 @@ public struct EngineSettings: Codable, Equatable, Sendable {
         performance = v(.performance, d.performance)
         identity = v(.identity, d.identity)
         riptideOnLAN = v(.riptideOnLAN, d.riptideOnLAN)
+        allowCellular = v(.allowCellular, d.allowCellular)
     }
 }
 

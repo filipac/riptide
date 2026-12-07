@@ -25,8 +25,8 @@ final class PadSharing {
             receiveEnabled ? startListener() : stopListener()
         }
     }
-    /// How this iPad appears in the Mac's Send to menu (iPadOS doesn't give apps the device's own name).
-    var deviceName = UserDefaults.standard.string(forKey: "sharingName") ?? "iPad" {
+    /// How this iPad / iPhone appears in the Mac's Send to menu (iOS doesn't give apps the device's own name).
+    var deviceName = UserDefaults.standard.string(forKey: "sharingName") ?? ThisDevice.model {
         didSet {
             UserDefaults.standard.set(deviceName, forKey: "sharingName")
             if receiveEnabled { stopListener(); startListener() }

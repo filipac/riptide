@@ -77,6 +77,30 @@ struct SettingsTests {
         #expect(EngineSettings().listenInterfaces(snapshot: NetworkSnapshot(addresses: [], primaryInterface: nil)) == "0.0.0.0:15927")
     }
 
+    @Test func cellularOffMeansWiFiOnlyOrNothing() {
+        let wifi = NetworkSnapshot(addresses: [
+            InterfaceAddress(interface: "en0", family: .v4, address: "192.168.1.50", prefixLength: 24),
+            InterfaceAddress(interface: "pdp_ip0", family: .v4, address: "10.20.30.40", prefixLength: 32),
+        ], primaryInterface: "en0")
+        let cellularOnly = NetworkSnapshot(addresses: [
+            InterfaceAddress(interface: "pdp_ip0", family: .v4, address: "10.20.30.40", prefixLength: 32),
+        ], primaryInterface: nil)
+        var s = EngineSettings()
+        s.ipv6Mode = .disabled
+
+        // Default: cellular allowed. Wi-Fi when there is some, otherwise every interface; outgoing unbound.
+        #expect(s.mobileNetworking(snapshot: wifi) == ("192.168.1.50:15927", "", false))
+        #expect(s.mobileNetworking(snapshot: cellularOnly) == ("0.0.0.0:15927", "", false))
+
+        // Cellular off: Wi-Fi only, outgoing TCP bound to it; without Wi-Fi nothing listens and outgoing stays
+        // bound to the (down) Wi-Fi interface, so connections fail instead of using cellular.
+        s.allowCellular = false
+        #expect(s.mobileNetworking(snapshot: wifi) == ("192.168.1.50:15927", "en0", false))
+        #expect(s.mobileNetworking(snapshot: cellularOnly) == ("", "en0", true))
+        #expect(s.libtorrentSettings(listenInterfaces: "", openFileLimit: 1024, outgoingInterfaces: "en0")["outgoing_interfaces"] == "en0")
+        #expect(EngineSettings().libtorrentSettings(listenInterfaces: "", openFileLimit: 1024)["outgoing_interfaces"] == "")
+    }
+
     @Test func limits() {
         var s = EngineSettings()
         s.globalMaxConnectionsEnabled = true

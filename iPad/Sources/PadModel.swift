@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import SwiftUI
 import TorrentKit
@@ -42,6 +43,16 @@ final class PadModel: SwarmMapSource {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", downloading = "Downloading", seeding = "Seeding", paused = "Paused"
         var id: String { rawValue }
+        /// Segment label: "Downloading" doesn't fit four segments on an iPhone.
+        @MainActor var shortTitle: String {
+            guard ThisDevice.isPhone else { return rawValue }
+            return switch self {
+            case .all: "All"
+            case .downloading: "Down"
+            case .seeding: "Seed"
+            case .paused: "Paused"
+            }
+        }
         func matches(_ t: TorrentStatus) -> Bool {
             switch self {
             case .all: true
@@ -101,6 +112,12 @@ final class PadModel: SwarmMapSource {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var tickInFlight = false
     @ObservationIgnored private var applyTask: Task<Void, Never>?
+    /// Cellular data turned off and no Wi-Fi: nothing listens or connects (status bar says so).
+    private(set) var waitingForWiFi = false
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var networkTask: Task<Void, Never>?
+    /// listen_interfaces + outgoing_interfaces last given to libtorrent.
+    @ObservationIgnored private var appliedNetworking = ""
     @ObservationIgnored private var openFileLimit = 256
     /// Peers from Send to, per torrent: connected once it's added, retried while it has none. Saved in peers.json:
     /// the app is often relaunched (reinstalls, iPadOS ending it), and without them a private torrent (no DHT /
@@ -132,7 +149,7 @@ final class PadModel: SwarmMapSource {
     @ObservationIgnored private var openFolders: [URL] = []
 
     var downloadLocationName: String {
-        guard let customFolder else { return "On My iPad ▸ Riptide" }
+        guard let customFolder else { return "On My \(ThisDevice.model) ▸ Riptide" }
         let volume = (try? customFolder.resourceValues(forKeys: [.volumeNameKey]))?.volumeName
         return customFolder.lastPathComponent + (volume.map { " · \($0)" } ?? "")
     }
@@ -241,6 +258,7 @@ final class PadModel: SwarmMapSource {
             return
         }
         sharing.start(model: self)
+        watchNetwork()
         continuation.attach(model: self)
         liveActivity.cleanUpLeftovers()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
@@ -252,8 +270,35 @@ final class PadModel: SwarmMapSource {
     private func libtorrentSettings() -> [String: String] {
         let snapshot = NetworkInspector.snapshot()
         ownAddresses = snapshot.addresses
-        return settings.libtorrentSettings(listenInterfaces: settings.listenInterfaces(snapshot: snapshot),
-                                           openFileLimit: openFileLimit, fastStats: mapViews > 0 && mapRefreshInterval < 0.5)
+        let net = settings.mobileNetworking(snapshot: snapshot)
+        waitingForWiFi = net.waitingForWiFi
+        appliedNetworking = net.listen + "|" + net.outgoing
+        return settings.libtorrentSettings(listenInterfaces: net.listen, openFileLimit: openFileLimit,
+                                           fastStats: mapViews > 0 && mapRefreshInterval < 0.5,
+                                           outgoingInterfaces: net.outgoing)
+    }
+
+    /// Wi-Fi joined or left, addresses changed: listen on the current addresses (and, with cellular off, stop
+    /// or resume). Before this the engine kept the addresses it started with until the app was relaunched.
+    private func watchNetwork() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { _ in Task { @MainActor in PadModel.shared.networkChanged() } }
+        monitor.start(queue: DispatchQueue(label: "app.riptide.pad.path"))
+        pathMonitor = monitor
+    }
+
+    private func networkChanged() {
+        networkTask?.cancel()
+        networkTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))  // addresses settle after the path update
+            guard let self, !Task.isCancelled, let session = self.session else { return }
+            let net = self.settings.mobileNetworking(snapshot: NetworkInspector.snapshot())
+            guard net.listen + "|" + net.outgoing != self.appliedNetworking else { return }
+            PadLog.write("network changed: listening on \(net.listen.isEmpty ? "nothing (waiting for Wi-Fi)" : net.listen)"
+                + (net.outgoing.isEmpty ? "" : ", outgoing bound to \(net.outgoing)"))
+            try? session.apply(settings: self.libtorrentSettings())
+        }
     }
 
     private func settingsChanged() {
