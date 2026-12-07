@@ -17,7 +17,20 @@ enum Fmt {
     }
 
     static func speedAlways(_ bps: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bps), countStyle: .file) + "/s"
+        // ByteCountFormatter spells zero out ("Zero KB"), which reads oddly next to numbers.
+        bps <= 0 ? "0 KB/s" : ByteCountFormatter.string(fromByteCount: Int64(bps), countStyle: .file) + "/s"
+    }
+
+    /// Release names wrap at their dots and underscores (zero-width spaces after them) instead of being hyphenated
+    /// mid-word ("Bat-tle"). Display only: copying the text would copy the invisible spaces too.
+    static func wrappable(_ name: String) -> String {
+        var out = ""
+        out.reserveCapacity(name.count + name.count / 6)
+        for c in name {
+            out.append(c)
+            if c == "." || c == "_" { out.append("\u{200B}") }
+        }
+        return out
     }
 
     static func eta(_ seconds: Int?) -> String {

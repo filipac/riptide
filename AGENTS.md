@@ -92,7 +92,11 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   The split view collapses to a stack by itself. Checked in the iPhone 18 Pro simulator (iOS 27.0); installed on
   the iPhone on 2026-12-07. A free team allows 3 apps per device: the owner chose to remove dev.pacurar.mirror.ios
   for Riptide (workoutadder and housecapture remain). The first launch right after install can fail with "profile
-  has not been explicitly trusted" while iOS verifies the app; launching again works.
+  has not been explicitly trusted" while iOS verifies the app; launching again works. Detail stats use
+  `ViewThatFits` (one row, else two); names go through `Fmt.wrappable` (zero-width spaces after dots/underscores,
+  so iOS wraps there instead of hyphenating mid-word). Simulator screenshots (Debug builds):
+  `xcrun simctl launch <sim> app.riptide.RiptidePad -DebugMagnet "magnet:?xt=urn:btih:<40 hex>&dn=<name>"` adds
+  that magnet paused and opens it; `xcrun simctl ui <sim> content_size accessibility-medium` squeezes layouts.
 - **Cellular** (`settings.allowCellular`, default on; Settings ▸ Network ▸ Use cellular data): libtorrent's outgoing
   TCP isn't bound to the listen addresses but follows the system's default route, so Wi-Fi-only listening alone
   wouldn't keep it off cellular. Off → `EngineSettings.mobileNetworking` listens only on Wi-Fi/wired (never the

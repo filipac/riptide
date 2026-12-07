@@ -136,7 +136,7 @@ struct TorrentRowView: View {
     let t: TorrentStatus
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(t.name).font(.body.weight(.medium)).lineLimit(2)
+            Text(Fmt.wrappable(t.name)).font(.body.weight(.medium)).lineLimit(2)
             PadProgressBar(value: t.progress, tint: activityColor(t.activity))
             HStack(spacing: 10) {
                 Text(t.activity.label).foregroundStyle(activityColor(t.activity))
@@ -207,17 +207,9 @@ private struct TorrentDetail: View {
         if let t = model.status(id) {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(t.name).font(.title3.weight(.semibold)).lineLimit(3)
+                    Text(Fmt.wrappable(t.name)).font(.title3.weight(.semibold)).lineLimit(3)
                     PadProgressBar(value: t.progress, tint: activityColor(t.activity))
-                    HStack(spacing: 16) {
-                        Text("\(Fmt.percent(t.progress)) of \(Fmt.bytes(t.totalWanted))")
-                        Text(t.activity.label).foregroundStyle(activityColor(t.activity))
-                        if let eta = t.eta { Text("ETA \(Fmt.eta(eta))") }
-                        Spacer()
-                        Text("↓ \(Fmt.speedAlways(t.downloadRate))").foregroundStyle(.blue)
-                        Text("↑ \(Fmt.speedAlways(t.uploadRate))").foregroundStyle(.green)
-                    }
-                    .font(.callout.monospacedDigit())
+                    DetailStats(t: t)
                     if !t.error.isEmpty { Text(t.error).font(.callout).foregroundStyle(.red) }
                     Picker("", selection: $model.detailTab) {
                         ForEach(PadModel.DetailTab.allCases) { Text($0.rawValue).tag($0) }
@@ -255,6 +247,44 @@ private struct TorrentDetail: View {
     }
 }
 
+/// Progress, state, ETA and speeds: one row when it fits (iPad), else two (iPhone) instead of wrapping each item.
+private struct DetailStats: View {
+    let t: TorrentStatus
+
+    var body: some View {
+        let summary = Text("\(Fmt.percent(t.progress)) of \(Fmt.bytes(t.totalWanted))")
+        let state = Text(t.activity.label).foregroundStyle(activityColor(t.activity))
+        let eta = t.eta.map { Text("ETA \(Fmt.eta($0))") }
+        let rates = HStack(spacing: 12) {
+            Text("↓ \(Fmt.speedAlways(t.downloadRate))").foregroundStyle(.blue)
+            Text("↑ \(Fmt.speedAlways(t.uploadRate))").foregroundStyle(.green)
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                summary
+                state
+                eta
+                Spacer(minLength: 16)
+                rates
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 16) {
+                    summary
+                    state
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 16) {
+                    eta
+                    Spacer(minLength: 0)
+                    rates
+                }
+            }
+        }
+        .lineLimit(1)
+        .font(.callout.monospacedDigit())
+    }
+}
+
 private struct FilesPane: View {
     @Environment(PadModel.self) private var model
     let id: String
@@ -266,7 +296,7 @@ private struct FilesPane: View {
             List(files) { f in
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text((f.path as NSString).lastPathComponent).lineLimit(2)
+                        Text(Fmt.wrappable((f.path as NSString).lastPathComponent)).lineLimit(2)
                         Text("\(Fmt.bytes(f.size)) · \(Fmt.percent(f.progress))").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer()

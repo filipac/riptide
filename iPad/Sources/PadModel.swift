@@ -251,6 +251,13 @@ final class PadModel: SwarmMapSource {
             s.setLANClientName(settings.lanClientName(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
             let restored = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
             loadManualPeers()
+            #if DEBUG
+            // Simulator screenshots: `xcrun simctl launch <sim> app.riptide.RiptidePad -DebugMagnet "magnet:?…"`
+            // adds that magnet paused (nothing is fetched) and opens it.
+            if let link = UserDefaults.standard.string(forKey: "DebugMagnet"), link.hasPrefix("magnet:") {
+                add(PadPendingAdd(entries: [magnetEntry(link)]), start: false, skipped: [:])
+            }
+            #endif
             PadLog.write("engine started: \(restored.restored.count) torrents restored"
                 + restored.failed.map { ", couldn't restore \($0.file): \($0.error)" }.joined())
         } catch {
