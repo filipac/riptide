@@ -418,6 +418,8 @@ private func json(_ r: WebAPIResponse) throws -> Any { try JSONSerialization.jso
     #expect(await post("torrents/createCategory", [("category", "tv-sonarr"), ("savePath", "/Media/Sonarr")]).status == 200)
     #expect(await post("torrents/createCategory", [("category", "")]).status == 400)
     #expect(await post("torrents/topPrio", [("hashes", leechID)]).status == 200)
+    #expect(await post("torrents/setShareLimits", [("hashes", seedID), ("ratioLimit", "nan")]).status == 400)
+    #expect(await post("torrents/add", [("urls", seedID), ("ratioLimit", "inf")]).status == 400)
     #expect(await post("torrents/setShareLimits", [("hashes", seedID), ("ratioLimit", "1.5"), ("seedingTimeLimit", "-2"),
                                                   ("inactiveSeedingTimeLimit", "-1")]).status == 200)
     #expect(await post("torrents/setUploadLimit", [("hashes", seedID), ("limit", "51200")]).status == 200)

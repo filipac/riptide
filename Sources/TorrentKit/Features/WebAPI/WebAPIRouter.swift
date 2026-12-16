@@ -221,7 +221,7 @@ public actor WebAPIRouter {
             guard path.hasPrefix("/") else { throw WebAPIError.badRequest("Save path must be absolute") }
             try await perform(p, state: await backend.state()) { .setLocation($0, path) }
         case "torrents/setShareLimits":
-            let ratio = p.double("ratioLimit")
+            let ratio = try ratioLimit(p)
             let inactive = p.int("inactiveSeedingTimeLimit")
             guard ratio != nil || inactive != nil || p.int("seedingTimeLimit") != nil else {
                 throw WebAPIError.badRequest("Missing share limits")
@@ -315,6 +315,13 @@ public actor WebAPIRouter {
         return name
     }
 
+    /// Non-finite ratios cannot be persisted by JSONEncoder and would block every subsequent library save.
+    private func ratioLimit(_ p: WebAPIParameters) throws -> Double? {
+        let value = p.double("ratioLimit")
+        if value?.isFinite == false { throw WebAPIError.badRequest("Invalid ratio limit") }
+        return value
+    }
+
     private func perform(_ p: WebAPIParameters, state: WebAPIState, _ make: ([String]) -> WebAPICommand) async throws {
         let ids = try resolve(p["hashes"], in: state)
         guard !ids.isEmpty else { return }
@@ -406,7 +413,7 @@ public actor WebAPIRouter {
         }
         // 5.x says "stopped", 4.x "paused".
         if let stopped = p.bool("stopped") ?? p.bool("paused") { request.start = !stopped }
-        request.ratioLimit = p.double("ratioLimit")
+        request.ratioLimit = try ratioLimit(p)
         request.inactiveSeedingTimeLimit = p.int("inactiveSeedingTimeLimit")
         request.downloadLimit = p.int("dlLimit").map { max(0, $0) }
         request.uploadLimit = p.int("upLimit").map { max(0, $0) }

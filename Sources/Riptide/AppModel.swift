@@ -1054,8 +1054,11 @@ final class AppModel {
     func setFilePriority(_ id: String, file: Int, priority: Int) { session?.setFilePriority(id, file: file, priority: priority) }
 
     func setSeedLimits(_ id: String, ratioMode: SeedLimitMode, ratio: Double) {
-        library.torrents[id, default: TorrentMeta()].ratioMode = ratioMode
-        library.torrents[id, default: TorrentMeta()].ratioLimit = ratio
+        guard ratio.isFinite, ratio >= 0 else { return }
+        var meta = library.torrents[id] ?? TorrentMeta()
+        meta.ratioMode = ratioMode
+        meta.ratioLimit = ratio
+        library.torrents[id] = meta
     }
 
     func startAll(in group: UUID?) { start(Set(torrents.filter { library.groupID(of: $0.id) == group }.map(\.id))) }
