@@ -3,6 +3,29 @@ import Testing
 @testable import TorrentKit
 
 struct SessionLifecycleTests {
+    @Test func movingAPausedMagnetPersistsTheNewPathWithoutWaitingForTraffic() throws {
+        let root = try makeTempDir("move-paused")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("old").path
+        let new = root.appendingPathComponent("new").path
+        let first = try TorrentSession(stateDirectory: root, settings: loopbackSettings())
+        var magnet = TorrentSession.AddRequest(
+            source: .magnet("magnet:?xt=urn:btih:" + String(repeating: "5", count: 40)), savePath: old)
+        magnet.startMode = .paused
+        let id = try first.add(magnet).id
+        first.close()
+
+        let moved = try TorrentSession(stateDirectory: root, settings: loopbackSettings())
+        defer { moved.close() }
+        #expect(moved.restoreSavedTorrents { $0 == old ? new : nil }.restored == [id])
+        let status = try #require(moved.pollSnapshot(savingResumeData: true).statuses.first)
+        #expect(status.savePath == new && status.isPaused)
+        // A subsequent launch only knows about the new bookmark. The on-disk file must
+        // already be correct if iOS kills the app without giving it a chance to close.
+        let resume = moved.resumeDirectory.appendingPathComponent("\(id).fastresume")
+        #expect(try Bencode.decode(Data(contentsOf: resume))["save_path"]?.string == new)
+    }
+
     @Test func aSingleBackgroundPollPersistsAChangeBeforeSuspension() throws {
         let root = try makeTempDir("background-poll")
         defer { try? FileManager.default.removeItem(at: root) }

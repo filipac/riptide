@@ -578,7 +578,8 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
 @Test func restoreWithMovedPathKeepsProgress() throws {
     let root = try makeTempDir("restore-moved")
     defer { try? FileManager.default.removeItem(at: root) }
-    let old = root.appendingPathComponent("old/Documents", isDirectory: true)
+    let containers = root.appendingPathComponent("Containers/Data/Application", isDirectory: true)
+    let old = containers.appendingPathComponent("\(UUID().uuidString)/Documents", isDirectory: true)
     try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
     let file = old.appendingPathComponent("movie.mkv")
     try Data((0..<600_000).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: file)
@@ -593,7 +594,7 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
         #expect(waitUntil(timeout: 10) { _ = session.pollEvents(); return session.statuses().first?.isSeeding == true })
         session.close()  // saves resume data with all pieces
     }
-    let new = root.appendingPathComponent("new/Documents", isDirectory: true)
+    let new = containers.appendingPathComponent("\(UUID().uuidString)/Documents", isDirectory: true)
     try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.moveItem(at: old, to: new)
 
@@ -602,7 +603,7 @@ func exportsCreatedTorrents(format: TorrentSession.CreateOptions.Format) throws 
     var asked: [String] = []
     let restored = session.restoreSavedTorrents { saved in
         asked.append(saved)
-        return saved.hasPrefix(old.path) ? new.path + saved.dropFirst(old.path.count) : nil
+        return DownloadFolders.currentPath(of: saved, documents: new.path, picked: [], moved: [])
     }
     #expect(restored.restored == [id])
     #expect(asked == [old.path])

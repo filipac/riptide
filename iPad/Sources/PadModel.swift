@@ -193,28 +193,33 @@ final class PadModel: SwarmMapSource {
             return
         }
         // Writable? (isWritableFile isn't reliable for other providers' folders: try it.)
-        let probe = url.appendingPathComponent(".riptide-write-test")
-        guard FileManager.default.createFile(atPath: probe.path, contents: Data()) else {
+        guard DownloadFolders.canWrite(to: url) else {
             url.stopAccessingSecurityScopedResource()
             errorMessage = "Riptide can't write to \(url.lastPathComponent)."
             return
         }
-        try? FileManager.default.removeItem(at: probe)
         guard let bookmark = try? url.bookmarkData() else {
             url.stopAccessingSecurityScopedResource()
             errorMessage = "Couldn't remember \(url.lastPathComponent)."
             return
         }
         var saved = loadFolders()
-        if saved.contains(where: { $0.path == url.path }) {
-            url.stopAccessingSecurityScopedResource()  // already open from launch
+        if let index = saved.firstIndex(where: { $0.path == url.path }) {
+            saved[index].bookmark = bookmark
         } else {
             saved.append(SavedFolder(bookmark: bookmark, path: url.path))
+        }
+        storeFolders(saved)
+        // A saved bookmark may have failed to reopen at launch. In that case keep
+        // the new grant alive so downloads can still access the folder.
+        if let open = openFolders.first(where: { $0.path == url.path }) {
+            url.stopAccessingSecurityScopedResource()
+            customFolder = open
+        } else {
             openFolders.append(url)
-            storeFolders(saved)
+            customFolder = url
         }
         UserDefaults.standard.set(url.path, forKey: Self.currentFolderKey)
-        customFolder = openFolders.first { $0.path == url.path } ?? url
         settings.defaultSavePath = url.path
     }
 
@@ -247,9 +252,9 @@ final class PadModel: SwarmMapSource {
                                        settings: libtorrentSettings())
             session = s
             let docs = EngineSettings.platformDownloads
-            let picked = openFolders.map(\.path)
+            let picked = loadFolders().map(\.path)  // includes temporarily unavailable external folders
             s.setLANClientName(settings.lanClientName(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
-            let restored = s.restoreSavedTorrents { Self.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
+            let restored = s.restoreSavedTorrents { DownloadFolders.currentPath(of: $0, documents: docs, picked: picked, moved: movedFolders) }
             loadManualPeers()
             #if DEBUG
             // Simulator screenshots: `xcrun simctl launch <sim> app.riptide.RiptidePad -DebugMagnet "magnet:?…"`
@@ -316,17 +321,6 @@ final class PadModel: SwarmMapSource {
             guard let self, !Task.isCancelled else { return }
             try? self.session?.apply(settings: self.libtorrentSettings())
         }
-    }
-
-    /// Where a torrent saved in `saved` is now, or nil if that folder didn't move. iPadOS may give the app a new
-    /// sandbox path on reinstall (weekly with a free developer account) and the downloads move with it; a folder
-    /// picked in Files may resolve somewhere else. Applied before restoring, so the saved progress still counts.
-    nonisolated static func currentPath(of saved: String, documents docs: String, picked: [String],
-                                        moved: [(old: String, new: String)]) -> String? {
-        if let move = moved.first(where: { saved.hasPrefix($0.old) }) { return move.new + saved.dropFirst(move.old.count) }
-        if saved.hasPrefix(docs) || picked.contains(where: { saved.hasPrefix($0) }) { return nil }
-        guard let range = saved.range(of: "/Documents") else { return nil }
-        return docs + saved[range.upperBound...]
     }
 
     private func tick() {

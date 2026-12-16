@@ -499,7 +499,8 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
     }
 
     // A resume file keeps its own save path unless the caller gives one (the iPad's sandbox folder can move).
-    if (from_resume && p->save_path && *p->save_path) atp.save_path = p->save_path;
+    bool const moved = from_resume && p->save_path && *p->save_path && atp.save_path != p->save_path;
+    if (moved) atp.save_path = p->save_path;
     if (!from_resume) {
         if (p->save_path) atp.save_path = p->save_path;
         switch (p->start_mode) {
@@ -567,7 +568,9 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
         s->torrents[id] = h;
         s->extras[id] = std::move(extras);
     }
-    if (!from_resume) h.save_resume_data(lt::torrent_handle::save_info_dict);
+    // Overriding add_torrent_params on restore doesn't mark resume data dirty.
+    // A paused torrent might never transfer another byte before iOS suspends us.
+    if (!from_resume || moved) h.save_resume_data(lt::torrent_handle::save_info_dict);
     return RT_ADD_OK;
 }
 
