@@ -43,10 +43,9 @@ final class PadModel: SwarmMapSource {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", downloading = "Downloading", seeding = "Seeding", paused = "Paused"
         var id: String { rawValue }
-        /// Segment label: "Downloading" doesn't fit four segments on an iPhone.
-        @MainActor var shortTitle: String {
-            guard ThisDevice.isPhone else { return rawValue }
-            return switch self {
+        /// Both the phone and the iPad sidebar are too narrow for four full labels.
+        var shortTitle: String {
+            switch self {
             case .all: "All"
             case .downloading: "Down"
             case .seeding: "Seed"
@@ -72,6 +71,8 @@ final class PadModel: SwarmMapSource {
     private(set) var engineError: String?
     var selection: String?
     var filter: Filter = .all
+    var searchText = ""
+    @ObservationIgnored private var searchCache = SearchQuery.Cache()
     var detailTab: DetailTab = .files
     var pendingAdd: PadPendingAdd?
     var errorMessage: String?
@@ -128,7 +129,10 @@ final class PadModel: SwarmMapSource {
     @ObservationIgnored private var lastPeerRetry = Date.distantPast
 
     var visible: [TorrentStatus] {
-        torrents.filter(filter.matches).sorted { $0.addedDate > $1.addedDate }
+        let inView = filter == .all ? torrents : torrents.filter(filter.matches)
+        return searchCache.filter(inView, query: SearchQuery(searchText)) { $0.name }.sorted {
+            $0.addedDate == $1.addedDate ? $0.id < $1.id : $0.addedDate > $1.addedDate
+        }
     }
     var totalDownloadRate: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
     var totalUploadRate: Int { torrents.reduce(0) { $0 + $1.uploadRate } }

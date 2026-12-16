@@ -87,17 +87,19 @@ private struct TorrentList: View {
 
     var body: some View {
         @Bindable var model = model
+        let visible = model.visible
         List(selection: Binding(get: { model.selection }, set: { model.selection = $0; if $0 != nil { model.showingMap = false } })) {
             Picker("Show", selection: $model.filter) {
-                ForEach(PadModel.Filter.allCases) { Text($0.shortTitle).tag($0) }
+                ForEach(PadModel.Filter.allCases) { Text($0.shortTitle).accessibilityLabel($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .listRowSeparator(.hidden)
-            if model.visible.isEmpty {
-                Text(model.torrents.isEmpty ? "No torrents yet." : "Nothing here.")
+            if visible.isEmpty {
+                Text(model.torrents.isEmpty ? "No torrents yet." : SearchQuery(model.searchText).isEmpty
+                     ? "Nothing here." : "No matches in this view.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(model.visible) { t in
+            ForEach(visible) { t in
                 TorrentRowView(t: t)
                     .tag(t.id)
                     .swipeActions(edge: .trailing) {
@@ -120,6 +122,9 @@ private struct TorrentList: View {
             }
         }
         .listStyle(.sidebar)
+        .searchable(text: $model.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter torrents")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
         .confirmationDialog("Remove this torrent?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
                             titleVisibility: .visible) {
             if let id = confirmRemove {
