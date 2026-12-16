@@ -25,7 +25,8 @@ VERSION="${RIPTIDE_VERSION:-0.1.0}"
 BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 cd "$ROOT"
-swift build -c release --product Riptide 2>&1 | grep -v "prohibited flag" || true
+# With pipefail, a compiler error must stop packaging even when a previous binary exists.
+swift build -c release --product Riptide 2>&1 | sed '/prohibited flag/d'
 BIN="$(swift build -c release --show-bin-path)/Riptide"
 [ -x "$BIN" ] || { echo "build failed: $BIN missing" >&2; exit 1; }
 

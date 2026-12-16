@@ -23,7 +23,7 @@ xcodegen --quiet --spec "$ROOT/iPad/project.yml"
 
 if [ "${1:-}" = "--simulator" ]; then
   xcodebuild -project "$ROOT/iPad/RiptidePad.xcodeproj" -scheme RiptidePad -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$DD" ARCHS=arm64 build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+    -derivedDataPath "$DD" ARCHS=arm64 build | sed -En '/error:|BUILD (SUCCEEDED|FAILED)/p'
   exit 0
 fi
 
@@ -35,7 +35,7 @@ DEVICE="${IPAD:-$(xcrun devicectl list devices 2>/dev/null | awk -v kind="$KIND"
 echo "Building for ${DEVICE}…"
 xcodebuild -project "$ROOT/iPad/RiptidePad.xcodeproj" -scheme RiptidePad -configuration Release \
   -destination "id=$DEVICE" -derivedDataPath "$DD" -allowProvisioningUpdates build \
-  | grep -E "error:|BUILD (SUCCEEDED|FAILED)|Provisioning Profile" || true
+  | sed -En '/error:|BUILD (SUCCEEDED|FAILED)|Provisioning Profile/p'
 APP="$DD/Build/Products/Release-iphoneos/Riptide.app"
 [ -d "$APP" ] || { echo "Build failed." >&2; exit 1; }
 
