@@ -11,7 +11,7 @@ basics (queue, limits, ratio), **migration from Transmission** (the owner seeds 
 scripts/build-libtorrent.sh             # once: static libtorrent 2.1.3 (+ scripts/patches/libtorrent) + OpenSSL 3.5 + boost headers → vendor/ (~2 min; Xcode + cmake)
 brew install libtorrent-rasterbar      # only for the fallback build (no vendor/): 2.1.x; pulls boost + openssl@4
 swift build                             # debug
-swift test                              # 29 tests: unit + real loopback swarm + importer + connectivity logic
+swift test                              # unit tests, real loopback swarm, importer and connectivity checks
 scripts/build-app.sh                    # release build/Riptide.app → quits running Riptide, installs to /Applications, relaunches
 scripts/build-app.sh --no-install       # bundle only
 RIPTIDE_SIGN_IDENTITY="Riptide Self-Signed" scripts/build-app.sh   # sign with a (self-signed) certificate, not ad-hoc
@@ -65,7 +65,10 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   that resolve elsewhere), so saved progress counts without hashing everything again (engine test
   `restoreWithMovedPathKeepsProgress`; re-pointing a running torrent with `resetSavePath` needs a `recheck`, test
   `resetSavePathFindsMovedFiles`). Folders picked in Files are security-scoped bookmarks, all re-opened at launch
-  (torrents keep needing access).
+  (torrents keep needing access). `DownloadFolders.currentPath` matches whole path components and the most
+  specific bookmark. Only .../Containers/Data/Application/<UUID>/Documents is treated as an old sandbox.
+  The bridge explicitly saves changed paths even for paused magnets. Overriding the path during restore
+  doesn't set libtorrent's modified flag.
 - **Resume data:** the app is usually killed, not quit (build-ipad.sh's relaunch, iPadOS ending a suspended app), so
   PadModel saves changed torrents' resume data every 30 s and on entering the background
   (`periodicResumeSaveKeepsProgressAfterAKill`). Without a usable save path libtorrent finds no files and shows 0 %;
@@ -88,7 +91,8 @@ Downloads on iPadOS 27 (free Apple ID: installs expire after 7 days; renew with 
   iPad (both cards appeared before the one-card rule). The free team provisions the extension automatically.
 - **iPhone:** the same universal app (TARGETED_DEVICE_FAMILY 1,2, bundle id still app.riptide.RiptidePad so the
   iPad keeps its data); `scripts/build-ipad.sh --iphone` installs on the paired iPhone (the owner's iPhone 17 Pro
-  Max, iOS 27.3). `ThisDevice` names the device in user-facing text; the filter segments get short names on iPhone.
+  Max, iOS 27.3). `ThisDevice` names the device in user-facing text. Both phone and tablet use short filter
+  labels and share the Mac's torrent search within the active filter.
   The split view collapses to a stack by itself. Checked in the iPhone 18 Pro simulator (iOS 27.0); installed on
   the iPhone on 2026-12-07. A free team allows 3 apps per device: the owner chose to remove dev.pacurar.mirror.ios
   for Riptide (workoutadder and housecapture remain). The first launch right after install can fail with "profile
@@ -171,7 +175,14 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   level (announce params, extension handshake), not only the strings. Identity = `user_agent` + `peer_fingerprint`
   (+ empty `handshake_client_version` so the UA is used in the handshake, like real qBittorrent). Verified by
   `EngineTests.seedAndLeechOverLoopbackWithSpoofedIdentity` (tracker sees `qBittorrent/5.3.1` and `-qB5310-`).
-- **Torrent id** = hex of `info_hashes.get_best()` (v1 SHA-1 for v1/hybrid torrents) — matches Transmission's hashes.
+- **Torrent id** starts as hex of `info_hashes.get_best()` (truncated v2 when available, otherwise v1).
+  The bridge keeps that id per handle when a v1 magnet gets hybrid metadata. The original id owns the
+  group, speed limits and resume file. On restore, a verified legacy v1 magnet and matching complete hybrid
+  record become one v1-named resume file. The old magnet is backed up as `.fastresume.legacy`.
+- **Session lifetime**: `TorrentSession.close()` waits for native calls and takes a final synchronous snapshot
+  for each torrent. A queued save alert may predate the user's last change. For periodic saves and iOS
+  suspension, `pollSnapshot(savingResumeData: true)` requests saves before the synchronous status query
+  and drains the alerts that write the files. See `SessionLifecycleTests`.
 - **Announces** use qBittorrent's defaults: `announce_to_all_trackers = false`, `announce_to_all_tiers = true`.
   The owner's private trackers list mirrors in one tier (FileList: filelist.io + thefl.org; SpeedApp: 3 domains);
   announcing to all of them hit the same tracker 2–3× per interval.
@@ -192,10 +203,14 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   received data recently, `libtorrentSettings(downloadsActive: true)` caps `upload_rate_limit` (a stricter existing
   limit wins); the cap lifts as soon as no unfinished download is left. `AppModel.updateDownloadPriority` re-applies
   only on state changes.
+- **Per-torrent speeds**: use Edit Speed Limits in the Mac inspector or context menu for one or more torrents.
+  `SpeedLimitsSheet` and the Web API share `AppModel.setSpeedLimits` and `webapi.json` even with the server off.
+  Rates are stored in bytes/s, with 0 for unlimited. An unchanged field preserves the latest per-torrent
+  value, including any Web API update made while the sheet was open. Per-torrent limits apply to LAN peers.
 - **Priority upload** (`TorrentMeta.priorityUpload`, context menu / inspector, `settings.priorityUploadOthersKBps`):
   while a priority torrent uploaded in the last 30 s, every other torrent gets a per-torrent upload cap
   (`UploadPriority.perTorrentCap`: the budget split over the others that are transferring; libtorrent has no
-  per-torrent peer classes) combined with its Web API limit, and the prioritize-downloads global cap is lifted.
+  per-torrent peer classes) combined with its own limit, and the prioritize-downloads global cap is lifted.
   Per-torrent limits persist in resume data, so caps are lifted at shutdown and all torrents are reset to their own
   limits once per launch. LAN peers (RFC 1918, fc00::/7, fe80::/10, loopback) are in libtorrent's unlimited local
   peer class by default; `AppModel.updateLocalNetworks` adds our own interfaces' public subnets (the ISP's IPv6
@@ -251,6 +266,8 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   are separators; case and accents ignored). Each typed word must match a word start (inside a word from 4 chars, or
   3 with digits); words may run together ("spiderman" ↔ Spider-Man). Typos (1 edit for 4–6 chars, 2 from 7, first
   letter must match, never for words with digits) are used only when nothing in the current view matches exactly.
+  `SearchQuery.Cache` reuses matching positions while the query and ordered names stay the same. Each poll
+  reads current statuses so progress and speeds keep updating.
 - **Tracker errors**: the tracker's own text ("Unregistered torrent") lives in `announce_infohash.message`; libtorrent's
   `last_error` is only "tracker sent a failure message". Events carry URL + reason separately; `AppModel.trackerErrors`
   (id → reason) is cleared by `trackerReply` events and drives the "Tracker errors" sidebar filter and row status.
@@ -262,8 +279,9 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   All share `TorrentRow`, `TorrentContextMenu`, `SortKey` and `model.sortOrder`, which persists (`sortKey`,
   `sortAscending` defaults). Columns use `TableColumn(_:sortUsing: SortKey.x.natural)` so the first click sorts
   descending (text/ETA/queue ascending). Double-click opens the inspector; Show in Finder is in the context menu.
-- **Download queue scope**: libtorrent gives finished torrents queue position −1; the UI only offers queue moves for
-  downloads and shows "–" for seeds.
+- **Download queue scope**: libtorrent gives finished torrents queue position −1. The UI only offers queue moves for
+  downloads and shows "–" for seeds. Mac and Web API multi-selection moves use a fresh queue snapshot to
+  preserve ordering regardless of the visible sort or the order of the requested ids.
 - **Menu bar mode** (`MenuBar.swift`): `MenuBarExtra(.window)` panel; `DockVisibility` switches the activation policy
   to `.accessory` when no titled window is visible (prefs `menuBarEnabled`, `menuBarHideDock`, `menuBarSpeeds`,
   `menuBarActivityDot`), opt-in Open at login via `SMAppService`. On macOS 27 menu bar items are drawn by MenuBarAgent,
@@ -390,8 +408,6 @@ interface picker (stale warning + EdgeRouter command shown); wake from sleep was
   full updates; `riptide://add` adds without a sheet (decide whether to require confirmation); Resume All = Start All.
 
 - Per-group bandwidth limits (libtorrent has no per-torrent peer class API; distribute a group budget across its torrents).
-- Menu bar extra with speeds; completion notifications; watch folder; RSS.
-- "Copy magnet link" (needs `make_magnet_uri` in the bridge); create-torrent UI (`rt_create_torrent` exists).
-- Move data when changing group; per-torrent speed limits in the inspector (bridge has `rt_torrent_set_limits`).
+- Move data when changing group.
 - The Wi-Fi IPv4 mapping (external 15928 → .188) was "mapping created, not verified" on this router — worth a look
   if Wi-Fi seeding matters (EdgeRouter upnp2 port translation / firewall).
