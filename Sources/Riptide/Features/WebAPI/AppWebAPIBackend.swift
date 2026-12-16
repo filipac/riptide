@@ -95,12 +95,7 @@ final class AppWebAPIBackend: WebAPIBackend {
         case .delete(let ids, let deleteFiles): model.remove(Set(ids), deleteData: deleteFiles)
         case .recheck(let ids): model.recheck(Set(ids))
         case .reannounce(let ids): model.reannounce(Set(ids))
-        case .queue(let ids, let move):
-            // Keep the selection's relative order: top and down go back to front, bottom and up front to back.
-            let position = Dictionary(model.torrents.map { ($0.id, $0.queuePosition) }, uniquingKeysWith: { a, _ in a })
-            let ordered = ids.sorted { (position[$0] ?? .max) < (position[$1] ?? .max) }
-            let sequence = move == .top || move == .down ? ordered.reversed() : ordered
-            for id in sequence { model.moveInQueue([id], move) }
+        case .queue(let ids, let move): model.moveInQueue(Set(ids), move)
         case .setCategory(let ids, let name):
             model.assign(Set(ids), to: name.isEmpty ? nil : group(named: name, in: model)?.id)
         case .createCategory(let name, let savePath):

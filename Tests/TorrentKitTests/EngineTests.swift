@@ -269,6 +269,37 @@ struct EngineTests {
         }, "progress kept after the kill: saved \(saved), now \(String(describing: relaunched.statuses().first?.progress))")
     }
 
+    @Test func queueMovesPreserveSelectedOrderAndRespectBoundaries() throws {
+        let root = try makeTempDir("move-selection")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try TorrentSession(stateDirectory: root, settings: loopbackSettings())
+        defer { session.close() }
+        for i in 1...6 {
+            let magnet = "magnet:?xt=urn:btih:" + String(repeating: String(i), count: 40)
+            var request = TorrentSession.AddRequest(source: .magnet(magnet), savePath: root.path)
+            request.startMode = .paused
+            try session.add(request)
+        }
+        func queue() -> [String] {
+            session.statuses().sorted { $0.queuePosition < $1.queuePosition }.map(\.id)
+        }
+        let q = queue()
+        try #require(q.count == 6)
+        session.moveInQueue([q[0], q[1], q[3], q[4]], .up)
+        #expect(queue() == [q[0], q[1], q[3], q[4], q[2], q[5]])
+        session.moveInQueue([q[3], q[4], q[2], q[5]], .down)
+        #expect(queue() == [q[0], q[1], q[3], q[4], q[2], q[5]])
+        session.moveInQueue([q[3], q[4]], .down)
+        #expect(queue() == q)
+        session.moveInQueue([q[4], q[1], q[2]], .top)
+        #expect(queue() == [q[1], q[2], q[4], q[0], q[3], q[5]])
+        session.moveInQueue([q[2], q[1], q[4]], .bottom)
+        #expect(queue() == [q[0], q[3], q[5], q[1], q[2], q[4]])
+        session.moveInQueue(Set(q), .up)
+        session.moveInQueue(Set(q), .down)
+        #expect(queue() == [q[0], q[3], q[5], q[1], q[2], q[4]])
+    }
+
     @Test func resumeDataSurvivesRestartAndRemoveDeletesIt() throws {
         let root = try makeTempDir("resume")
         defer { try? FileManager.default.removeItem(at: root) }

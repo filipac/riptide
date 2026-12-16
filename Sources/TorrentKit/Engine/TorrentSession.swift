@@ -254,6 +254,23 @@ public final class TorrentSession: @unchecked Sendable {
         withHandle { rt_torrent_queue_move($0, id, move.rawValue) } ?? false
     }
 
+    /// Apply a selection in queue order, regardless of the visible table sort. Take a fresh
+    /// snapshot for multi-row moves so repeated clicks don't depend on the next polling tick.
+    public func moveInQueue(_ ids: Set<String>, _ move: QueueMove) {
+        guard !ids.isEmpty else { return }
+        if ids.count == 1, let id = ids.first {
+            moveInQueue(id, move)
+            return
+        }
+        var queue = statuses().filter { $0.queuePosition >= 0 }.sorted { $0.queuePosition < $1.queuePosition }.map(\.id)
+        if move == .top || move == .down { queue.reverse() }
+        // Moving up/down within a block already at its boundary would swap selected neighbors.
+        let step = move == .up || move == .down
+        for id in queue.drop(while: { step && ids.contains($0) }) where ids.contains(id) {
+            moveInQueue(id, move)
+        }
+    }
+
     // MARK: Details
 
     public func files(_ id: String) -> [TorrentFile] {

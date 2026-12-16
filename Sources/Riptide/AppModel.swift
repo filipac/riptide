@@ -1060,7 +1060,7 @@ final class AppModel {
     }
     func recheck(_ ids: Set<String>) { ids.forEach { session?.recheck($0) } }
     func reannounce(_ ids: Set<String>) { ids.forEach { session?.reannounce($0) } }
-    func moveInQueue(_ ids: Set<String>, _ move: TorrentSession.QueueMove) { ids.forEach { session?.moveInQueue($0, move) } }
+    func moveInQueue(_ ids: Set<String>, _ move: TorrentSession.QueueMove) { session?.moveInQueue(ids, move) }
 
     func remove(_ ids: Set<String>, deleteData: Bool) {
         guard let session else { return }
