@@ -146,6 +146,24 @@ struct BencodeTests {
 }
 
 struct LibraryStateTests {
+    @Test func bulkEditsPreserveOtherTorrentsAndGroupSettings() {
+        var lib = LibraryState()
+        let group = lib.ensureGroup(named: "Shows")
+        lib.assign(["a", "b", "c"], to: group)
+        lib.torrents["a"]?.priorityUpload = true
+        lib.torrents["a"]?.stoppedBySeedLimit = true
+        lib.torrents["c"]?.stoppedBySeedLimit = true
+        let unselected = lib.torrents["c"]
+        lib.clearSeedStops(["a", "b", "unknown"])
+        #expect(lib.torrents["a"]?.priorityUpload == true)
+        #expect(lib.torrents["a"]?.stoppedBySeedLimit == false)
+        #expect(lib.torrents["unknown"] == nil)
+        #expect(lib.groupID(of: "a") == group)
+        lib.removeTorrents(["a", "b"])
+        #expect(lib.torrents.count == 1 && lib.torrents["c"] == unselected)
+        #expect(lib.group(group)?.name == "Shows")
+    }
+
     @Test func groupsAssignAndDelete() {
         var lib = LibraryState()
         let tv = lib.ensureGroup(named: "TV", savePath: "/tmp/tv")

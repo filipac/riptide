@@ -61,10 +61,10 @@ final class WebAPIServer: AppFeature {
         if ticks % 30 == 0 { refreshFreeSpace() }
     }
 
-    func handle(_ event: EngineEvent, model: AppModel) {
-        guard case .torrentRemoved(let id) = event else { return }
-        lastActivity[id] = nil
-        if speedLimits.removeValue(forKey: id) != nil { save() }
+    /// Forget a whole selection immediately, before the next tick or a possible re-add.
+    func forget(_ ids: Set<String>) {
+        for id in ids { lastActivity[id] = nil }
+        storeSpeedLimits(ids, download: 0, upload: 0)
     }
 
     func stop(model: AppModel) {

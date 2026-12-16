@@ -264,6 +264,7 @@ final class AppModel {
     var sidebarSelection: SidebarItem? = .status(.all)
     var selection: Set<String> = []
     var searchText = ""
+    @ObservationIgnored private var searchCache = SearchQuery.Cache()
     /// Shared by all list modes and remembered across launches.
     var sortOrder: [KeyPathComparator<TorrentRow>] = SortKey.loadOrder() { didSet { SortKey.save(sortOrder) } }
     var showInspector = false   // hidden at launch; double-click a torrent or the toolbar button shows it
@@ -292,6 +293,7 @@ final class AppModel {
     private let engineQueue = DispatchQueue(label: "riptide.engine", qos: .userInitiated)
     private var timer: Timer?
     private var tickInFlight = false
+    @ObservationIgnored private var removedDuringPoll: Set<String> = []
     private var applyTask: Task<Void, Never>?
     private var lastUploadActivity: [String: Date] = [:]
     private var lastResumeSave = Date()
@@ -489,14 +491,17 @@ final class AppModel {
                 }
                 details = d
             }
-            // Torrents uploading to a computer on the local network: only uploading torrents' peers are fetched.
-            // One peer fetch per torrent serves both the LAN check (uploading torrents) and the map.
-            var peers: [String: [PeerInfo]] = [:]
-            let uploading = watchLAN ? statuses.filter { $0.uploadRate > 0 }.map(\.id) : []
-            for id in uploading { peers[id] = session.peers(id) }
-            let lanUploads = Set(uploading.filter { id in
-                peers[id, default: []].contains { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }
-            })
+            // Reuse inspector results and inspect one peer list at a time.
+            var lanUploads = Set<String>()
+            if watchLAN {
+                let inspectedPeers = tab == .peers || tab == .map ? details?.peers : nil
+                for t in statuses where t.uploadRate > 0 {
+                    let peers = (t.id == inspected ? inspectedPeers : nil) ?? session.peers(t.id)
+                    if peers.contains(where: { $0.uploadRate > 0 && LocalNetwork.isOnLink($0.ip, addresses: own) }) {
+                        lanUploads.insert(t.id)
+                    }
+                }
+            }
             Task { @MainActor in
                 AppModel.shared.apply(statuses: statuses, events: events, details: details, lanUploads: lanUploads)
             }
@@ -506,7 +511,11 @@ final class AppModel {
     private func apply(statuses: [TorrentStatus], events: [EngineEvent], details: TorrentDetails?, lanUploads: Set<String>) {
         tickInFlight = false
         // libtorrent returns torrents in hash order, which varies between calls.
-        let sorted = statuses.sorted { $0.id < $1.id }
+        // A background snapshot may have been taken just before a removal on the main actor.
+        let removed = removedDuringPoll
+        removedDuringPoll.removeAll()
+        let current = removed.isEmpty ? statuses : statuses.filter { !removed.contains($0.id) }
+        let sorted = current.sorted { $0.id < $1.id }
         if debugRowChurn { measureRowChurn(old: torrents, new: sorted) }
         let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
         torrents = sorted
@@ -526,9 +535,9 @@ final class AppModel {
         if !limitsReset, !sorted.isEmpty { resetPerTorrentLimits() }
         updateDownloadPriority()
         updateUploadPriority()
-        updateLANUpload(lanUploads)
+        updateLANUpload(lanUploads.subtracting(removed))
         retryManualPeers()
-        self.details = details
+        self.details = details.flatMap { removed.contains($0.id) ? nil : $0 }
         for event in events {
             // libtorrent reports "finished" for every complete torrent as it loads; only log real completions.
             if case .torrentFinished(let id) = event, previous[id] != .downloading { continue }
@@ -580,7 +589,9 @@ final class AppModel {
             log("Tracker error for \(name(of: id)): \(message) (\(URL(string: url)?.host ?? url))")
         case .trackerReply(let id, _):
             if trackerErrors.removeValue(forKey: id) != nil { log("Tracker accepted \(name(of: id)) again") }
-        case .metadataReceived, .torrentRemoved:
+        case .torrentRemoved(let id):
+            trackerErrors[id] = nil
+        case .metadataReceived:
             break
         case .listenSucceeded(let address, let port, let socket):
             listenFailures.removeAll { $0.address == address && $0.socket == "\(socket)" }
@@ -654,6 +665,8 @@ final class AppModel {
 
     private func enforceSeedLimits() {
         let now = Date()
+        var updated = library
+        var changed = false
         for t in torrents where t.activity == .seeding {
             if t.uploadRate > 0 || lastUploadActivity[t.id] == nil { lastUploadActivity[t.id] = now }
             // A tracker's seeding goal (hit-and-run rule) outranks ratio/idle limits.
@@ -672,52 +685,60 @@ final class AppModel {
             var reason: String?
             if let ratioLimit, t.ratio >= ratioLimit { reason = "ratio \(String(format: "%.2f", t.ratio)) reached \(ratioLimit)" }
             if reason == nil, let idleLimit, let last = lastUploadActivity[t.id],
-               now.timeIntervalSince(last) >= Double(idleLimit * 60) { reason = "idle for \(idleLimit) min" }
+               now.timeIntervalSince(last) >= Double(idleLimit) * 60 { reason = "idle for \(idleLimit) min" }
             if let reason {
                 session?.pause(t.id)
-                library.torrents[t.id, default: TorrentMeta()].stoppedBySeedLimit = true
+                updated.torrents[t.id, default: TorrentMeta()].stoppedBySeedLimit = true
+                changed = true
                 log("Stopped seeding \(t.name): \(reason)")
             }
         }
+        if changed { library = updated }
     }
 
     // MARK: Derived data
 
     var rows: [TorrentRow] {
-        let inView = torrents.filter { t in
-            switch sidebarSelection {
-            case .status(let f):
-                if !f.matches(t, recentlyActive: transferring, trackerErrors: Set(trackerErrors.keys),
-                              recentSince: recentSince) { return false }
-            case .group(let g): if library.groupID(of: t.id) != g { return false }
-            case .ungrouped: if library.groupID(of: t.id) != nil { return false }
-            case .tracker(let host): if !features.trackers.matches(t, host: host, model: self) { return false }
-            case .feature(let key): if !features.matches(key, t, model: self) { return false }
-            case .show(let key): if catalog.show(key)?.torrentIDs.contains(t.id) != true { return false }
-            case .season(let key, let number):
-                if catalog.show(key)?.seasons.first(where: { $0.number == number })?.torrentIDs.contains(t.id) != true { return false }
-            case .collection(let key): if catalog.collection(key)?.torrentIDs.contains(t.id) != true { return false }
-            case .swarmMap: if !transferring.contains(t.id) { return false }
-            case nil: break
-            }
-            return true
+        // Resolve the sidebar filter once per refresh. In particular, building a set of
+        // tracker errors or looking up a collection inside the filter scales quadratically.
+        let inView: [TorrentStatus]
+        switch sidebarSelection {
+        case .status(.all), nil: inView = torrents
+        case .status(let filter):
+            let active = transferring, failing = Set(trackerErrors.keys), since = recentSince
+            inView = torrents.filter { filter.matches($0, recentlyActive: active, trackerErrors: failing, recentSince: since) }
+        case .group(let g): inView = torrents.filter { library.groupID(of: $0.id) == g }
+        case .ungrouped: inView = torrents.filter { library.groupID(of: $0.id) == nil }
+        case .tracker(let host): inView = torrents.filter { features.trackers.matches($0, host: host, model: self) }
+        case .feature(let key): inView = torrents.filter { features.matches(key, $0, model: self) }
+        case .show(let key):
+            let ids = catalog.show(key)?.torrentIDs ?? []
+            inView = torrents.filter { ids.contains($0.id) }
+        case .season(let key, let number):
+            let ids = catalog.show(key)?.seasons.first(where: { $0.number == number })?.torrentIDs ?? []
+            inView = torrents.filter { ids.contains($0.id) }
+        case .collection(let key):
+            let ids = catalog.collection(key)?.torrentIDs ?? []
+            inView = torrents.filter { ids.contains($0.id) }
+        case .swarmMap: inView = torrents.filter { transferring.contains($0.id) }
         }
-        // Typo-tolerant, separator-agnostic name search (TorrentKit/Library/Search.swift).
-        let filtered = SearchQuery(searchText).filter(inView) { $0.name }
+        let filtered = searchCache.filter(inView, query: SearchQuery(searchText)) { $0.name }
         // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
         return makeRows(filtered).sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
     }
 
     func makeRows(_ statuses: [TorrentStatus]) -> [TorrentRow] {
         let groups = Dictionary(uniqueKeysWithValues: library.groups.map { ($0.id, $0) })
+        let metadata = library.torrents
         return statuses.map { t in
-            TorrentRow(t, group: library.groupID(of: t.id).flatMap { groups[$0] },
-                       stoppedBySeedLimit: library.torrents[t.id]?.stoppedBySeedLimit == true,
-                       trackerError: trackerErrors[t.id],
-                       noSeeding: library.torrents[t.id]?.noSeeding == true,
-                       priorityUpload: library.torrents[t.id]?.priorityUpload == true,
-                       lanUpload: lanUploads.contains(t.id),
-                       session: sessionBaseline[t.id].map { (max(0, t.uploaded - $0.up), max(0, t.downloaded - $0.down)) } ?? (0, 0))
+            let meta = metadata[t.id]
+            return TorrentRow(t, group: meta?.groupID.flatMap { groups[$0] },
+                              stoppedBySeedLimit: meta?.stoppedBySeedLimit == true,
+                              trackerError: trackerErrors[t.id],
+                              noSeeding: meta?.noSeeding == true,
+                              priorityUpload: meta?.priorityUpload == true,
+                              lanUpload: lanUploads.contains(t.id),
+                              session: sessionBaseline[t.id].map { (max(0, t.uploaded - $0.up), max(0, t.downloaded - $0.down)) } ?? (0, 0))
         }
     }
 
@@ -1004,7 +1025,10 @@ final class AppModel {
         let next = Set(lastTransfer.keys)
         if next != transferring { transferring = next }
     }
-    func count(group: UUID?) -> Int { torrents.lazy.filter { self.library.groupID(of: $0.id) == group }.count }
+    var groupCounts: [UUID?: Int] {
+        let metadata = library.torrents
+        return torrents.reduce(into: [:]) { $0[metadata[$1.id]?.groupID, default: 0] += 1 }
+    }
 
     var totalDownloadRate: Int { torrents.reduce(0) { $0 + $1.downloadRate } }
     var totalUploadRate: Int { torrents.reduce(0) { $0 + $1.uploadRate } }
@@ -1015,10 +1039,13 @@ final class AppModel {
     // MARK: Actions
 
     func start(_ ids: Set<String>, force: Bool = false) {
+        let now = Date()
         for id in ids {
             session?.resume(id, force: force)
-            library.torrents[id]?.stoppedBySeedLimit = false
-            lastUploadActivity[id] = Date()
+            lastUploadActivity[id] = now
+        }
+        if ids.contains(where: { library.torrents[$0]?.stoppedBySeedLimit == true }) {
+            library.clearSeedStops(ids)
         }
     }
 
@@ -1036,12 +1063,23 @@ final class AppModel {
     func moveInQueue(_ ids: Set<String>, _ move: TorrentSession.QueueMove) { ids.forEach { session?.moveInQueue($0, move) } }
 
     func remove(_ ids: Set<String>, deleteData: Bool) {
-        for id in ids {
-            session?.remove(id, deleteFiles: deleteData)
-            library.torrents[id] = nil
+        guard let session else { return }
+        let removed = ids.filter { session.remove($0, deleteFiles: deleteData) }
+        guard !removed.isEmpty else { return }
+        if tickInFlight { removedDuringPoll.formUnion(removed) }
+        transferring.subtract(removed)
+        lanUploads.subtract(removed)
+        for id in removed {
+            sessionBaseline[id] = nil
+            lastUploadActivity[id] = nil
+            lastTransfer[id] = nil
+            if priorityCaps[id] != nil { priorityCaps[id] = nil }
+            if trackerErrors[id] != nil { trackerErrors[id] = nil }
         }
-        selection.subtract(ids)
-        torrents.removeAll { ids.contains($0.id) }
+        library.removeTorrents(removed)
+        features.webAPI.forget(removed)
+        selection.subtract(removed)
+        torrents.removeAll { removed.contains($0.id) }
     }
 
     func assign(_ ids: Set<String>, to group: UUID?) { library.assign(ids, to: group) }

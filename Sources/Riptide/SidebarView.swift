@@ -7,6 +7,7 @@ struct SidebarView: View {
 
     var body: some View {
         @Bindable var model = model
+        let groupCounts = model.groupCounts
         List(selection: $model.sidebarSelection) {
             Section("Transfers") {
                 ForEach(StatusFilter.allCases.filter { !StatusFilter.kinds.contains($0) }, id: \.self) { f in
@@ -37,7 +38,7 @@ struct SidebarView: View {
             }
             Section {
                 ForEach(model.library.groups) { group in
-                    GroupRow(group: group, count: model.count(group: group.id))
+                    GroupRow(group: group, count: groupCounts[group.id, default: 0])
                         .tag(SidebarItem.group(group.id))
                         .dropDestination(for: String.self) { ids, _ in
                             model.assign(expand(ids), to: group.id)
@@ -55,7 +56,7 @@ struct SidebarView: View {
                         }
                 }
                 Label("No Group", systemImage: "tray")
-                    .badge(model.count(group: nil))
+                    .badge(groupCounts[nil, default: 0])
                     .tag(SidebarItem.ungrouped)
                     .dropDestination(for: String.self) { ids, _ in
                         model.assign(expand(ids), to: nil)

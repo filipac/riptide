@@ -77,6 +77,26 @@ import Testing
         #expect(SearchQuery("hom").filter(names) { $0 } == ["Homeland.S01"])
     }
 
+    @Test func cachedSearchUsesFreshRowsAndReevaluatesTheCurrentView() {
+        var cache = SearchQuery.Cache()
+        func search(_ names: [String], _ query: String = "home", _ tick: Int = 0) -> [String] {
+            let rows = names.map { (name: $0, value: "\($0)@\(tick)") }
+            return cache.filter(rows, query: SearchQuery(query)) { $0.name }.map(\.value)
+        }
+        #expect(search(["Hope", "Homeland"]) == ["Homeland@0"])
+        #expect(search(["Hope", "Homeland"], "home", 1) == ["Homeland@1"])
+        #expect(search(["Homeland", "Hope"]) == ["Homeland@0"])
+        #expect(search(["Hope"]) == ["Hope@0"]) // only the fuzzy match remains
+        #expect(search(["Unrelated"]) == []) // metadata replaced the name at the same position
+        #expect(search(["Unrelated"], "unrel") == ["Unrelated@0"])
+        #expect(search(["Hope", "Homeland"], "") == ["Hope@0", "Homeland@0"])
+        #expect(search(["Hope", "Homeland"]) == ["Homeland@0"])
+    }
+
+    @Test func joiningLettersMayChangeTheNumberOfGraphemes() {
+        #expect(match("sample", "ᄀ.ᅡ.sample") == .exact)
+    }
+
     @Test func prefixDistance() {
         #expect(SearchQuery.prefixDistance(Array("mothr"), Array("mother"), limit: 1) == 1)
         #expect(SearchQuery.prefixDistance(Array("hoem"), Array("homeland"), limit: 1) == 1)

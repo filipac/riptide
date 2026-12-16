@@ -45,6 +45,30 @@ public struct SearchQuery: Sendable, Equatable {
         return exact.isEmpty ? fuzzy : exact
     }
 
+    /// Polling changes transfer counters every second. Reuse matching positions only
+    /// while the query and the ordered names in the current view are identical.
+    /// Return the current items, never the previous tick's data.
+    public struct Cache: Sendable {
+        private var previous = SearchQuery("")
+        private var names: [String] = []
+        private var positions: [Int] = []
+
+        public init() {}
+
+        public mutating func filter<T>(_ items: [T], query: SearchQuery, name: (T) -> String) -> [T] {
+            guard !query.isEmpty else {
+                if !previous.isEmpty { self = Cache() }
+                return items
+            }
+            if query != previous || items.count != names.count || items.indices.contains(where: { name(items[$0]) != names[$0] }) {
+                previous = query
+                names = items.map(name)
+                positions = query.filter(Array(names.indices)) { names[$0] }
+            }
+            return positions.map { items[$0] }
+        }
+    }
+
     // MARK: Matching
 
     /// A typed word matches on its own, or joined with its neighbour ("spider man" → "Spiderman").
@@ -68,7 +92,8 @@ public struct SearchQuery: Sendable, Equatable {
             var offset = compact.startIndex
             for w in words {
                 tails.append(compact[offset...])
-                offset = compact.index(offset, offsetBy: w.count)
+                // Joining words can combine Unicode characters across the old separator.
+                offset = compact.utf8.index(offset, offsetBy: w.utf8.count)
             }
             self.tails = tails
         }
@@ -88,11 +113,12 @@ public struct SearchQuery: Sendable, Equatable {
 
     static func isTypo(_ q: String, of word: String) -> Bool {
         guard q.count >= 4, !q.contains(where: \.isNumber), !word.contains(where: \.isNumber) else { return false }
+        let limit = q.count >= 7 ? 2 : 1
+        guard word.count >= q.count - limit else { return false }
         let a = Array(q), b = Array(word)
         // Typos rarely hit the first letter; requiring it keeps "show" from finding "how". Swapping the first
         // two letters is still a typo.
         guard a[0] == b[0] || (b.count > 1 && a[0] == b[1] && a[1] == b[0]) else { return false }
-        let limit = q.count >= 7 ? 2 : 1
         return prefixDistance(a, b, limit: limit) <= limit
     }
 

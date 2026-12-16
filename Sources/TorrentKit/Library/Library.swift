@@ -70,6 +70,17 @@ public struct LibraryState: Codable, Equatable, Sendable {
         for id in torrentIDs { torrents[id, default: TorrentMeta()].groupID = groupID }
     }
 
+    /// Mutate a whole selection in one write to AppModel.library, which persists on change.
+    public mutating func clearSeedStops(_ ids: Set<String>) {
+        for id in ids where torrents[id]?.stoppedBySeedLimit == true {
+            torrents[id]?.stoppedBySeedLimit = false
+        }
+    }
+
+    public mutating func removeTorrents(_ ids: Set<String>) {
+        for id in ids { torrents[id] = nil }
+    }
+
     /// Finds a group by case-insensitive name, creating it when missing.
     @discardableResult
     public mutating func ensureGroup(named name: String, colorHex: String? = nil, savePath: String? = nil) -> UUID {

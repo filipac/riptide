@@ -70,7 +70,7 @@ final class AppWebAPIBackend: WebAPIBackend {
                     continue
                 }
                 if request.ratioLimit != nil || request.inactiveSeedingTimeLimit != nil {
-                    Self.applyShareLimits(added.id, ratio: request.ratioLimit, inactive: request.inactiveSeedingTimeLimit, model: model)
+                    Self.applyShareLimits([added.id], ratio: request.ratioLimit, inactive: request.inactiveSeedingTimeLimit, model: model)
                 }
                 if request.downloadLimit != nil || request.uploadLimit != nil {
                     model.setSpeedLimits([added.id], download: request.downloadLimit, upload: request.uploadLimit)
@@ -120,7 +120,7 @@ final class AppWebAPIBackend: WebAPIBackend {
             guard FileManager.default.isWritableFile(atPath: path) else { throw WebAPIError.forbidden("Cannot write to directory") }
             model.setLocation(Set(ids), to: URL(fileURLWithPath: path, isDirectory: true))
         case .setShareLimits(let ids, let ratio, let inactive):
-            for id in ids { Self.applyShareLimits(id, ratio: ratio, inactive: inactive, model: model) }
+            Self.applyShareLimits(ids, ratio: ratio, inactive: inactive, model: model)
         case .setFilePriority(let id, let files, let priority):
             for file in files { model.setFilePriority(id, file: file, priority: priority) }
         case .setSpeedLimits(let ids, let download, let upload):
@@ -158,25 +158,31 @@ final class AppWebAPIBackend: WebAPIBackend {
 
     /// qBittorrent: -2 = global limit, -1 = no limit, otherwise the value. Riptide's idle limit is
     /// qBittorrent's "inactive seeding time" (minutes without upload).
-    static func applyShareLimits(_ id: String, ratio: Double?, inactive: Int?, model: AppModel) {
-        let meta = model.library.torrents[id] ?? TorrentMeta()
-        if let ratio {
-            switch ratio {
-            case ..<(-1.5): model.setSeedLimits(id, ratioMode: .global, ratio: meta.ratioLimit)
-            case ..<0: model.setSeedLimits(id, ratioMode: .unlimited, ratio: meta.ratioLimit)
-            default: model.setSeedLimits(id, ratioMode: .custom, ratio: ratio)
+    static func applyShareLimits(_ ids: [String], ratio: Double?, inactive: Int?, model: AppModel) {
+        guard ratio != nil || inactive != nil else { return }
+        var library = model.library
+        for id in ids {
+            var meta = library.torrents[id] ?? TorrentMeta()
+            if let ratio {
+                switch ratio {
+                case ..<(-1.5): meta.ratioMode = .global
+                case ..<0: meta.ratioMode = .unlimited
+                default:
+                    meta.ratioMode = .custom
+                    meta.ratioLimit = ratio
+                }
             }
-        }
-        if let inactive {
-            var m = model.library.torrents[id] ?? TorrentMeta()
-            switch inactive {
-            case ..<(-1): m.idleMode = .global
-            case ..<0: m.idleMode = .unlimited
-            default:
-                m.idleMode = .custom
-                m.idleMinutes = max(1, inactive)
+            if let inactive {
+                switch inactive {
+                case ..<(-1): meta.idleMode = .global
+                case ..<0: meta.idleMode = .unlimited
+                default:
+                    meta.idleMode = .custom
+                    meta.idleMinutes = max(1, inactive)
+                }
             }
-            model.library.torrents[id] = m
+            library.torrents[id] = meta
         }
+        model.library = library
     }
 }
