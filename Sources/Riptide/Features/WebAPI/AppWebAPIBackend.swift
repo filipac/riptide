@@ -43,7 +43,7 @@ final class AppWebAPIBackend: WebAPIBackend {
     }
 
     func add(_ request: WebAPIAddRequest) async -> WebAPIAddResult {
-        guard let server, let model else { return WebAPIAddResult(failures: ["The torrent engine isn't running."]) }
+        guard let model else { return WebAPIAddResult(failures: ["The torrent engine isn't running."]) }
         // qBittorrent creates unknown categories on add; Riptide groups match names case-insensitively.
         let group = request.category.map { model.library.ensureGroup(named: $0) }
         var result = WebAPIAddResult()
@@ -73,7 +73,7 @@ final class AppWebAPIBackend: WebAPIBackend {
                     Self.applyShareLimits(added.id, ratio: request.ratioLimit, inactive: request.inactiveSeedingTimeLimit, model: model)
                 }
                 if request.downloadLimit != nil || request.uploadLimit != nil {
-                    server.setSpeedLimits([added.id], download: request.downloadLimit, upload: request.uploadLimit)
+                    model.setSpeedLimits([added.id], download: request.downloadLimit, upload: request.uploadLimit)
                 }
                 if request.sequential { model.setSequential([added.id], true) }
                 if request.addToTopOfQueue { model.moveInQueue([added.id], .top) }
@@ -87,7 +87,7 @@ final class AppWebAPIBackend: WebAPIBackend {
     }
 
     func perform(_ command: WebAPICommand) async throws {
-        guard let server, let model else { throw WebAPIError.conflict("The torrent engine isn't running.") }
+        guard let model else { throw WebAPIError.conflict("The torrent engine isn't running.") }
         switch command {
         case .start(let ids): model.start(Set(ids))
         case .stop(let ids): model.pause(Set(ids))
@@ -124,7 +124,7 @@ final class AppWebAPIBackend: WebAPIBackend {
         case .setFilePriority(let id, let files, let priority):
             for file in files { model.setFilePriority(id, file: file, priority: priority) }
         case .setSpeedLimits(let ids, let download, let upload):
-            server.setSpeedLimits(ids, download: download, upload: upload)
+            model.setSpeedLimits(Set(ids), download: download, upload: upload)
         case .updateSettings(let update):
             var s = model.settings
             update.apply(to: &s)

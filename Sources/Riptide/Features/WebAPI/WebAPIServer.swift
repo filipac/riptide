@@ -5,22 +5,15 @@ import TorrentKit
 /// What webapi.json holds.
 struct WebAPIStoredState: Codable {
     var config = WebAPIConfig()
-    /// Per-torrent speed limits set through the API. libtorrent keeps them in resume data but the bridge
-    /// can't read them back, so they're remembered here to report dl_limit/up_limit.
-    var speedLimits: [String: WebAPISpeedLimit] = [:]
+    /// Shared by the inspector and the API. Keep user limits separate from temporary priority caps.
+    var speedLimits: [String: SpeedLimits] = [:]
 
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         config = (try? c.decodeIfPresent(WebAPIConfig.self, forKey: .config)) ?? WebAPIConfig()
-        speedLimits = (try? c.decodeIfPresent([String: WebAPISpeedLimit].self, forKey: .speedLimits)) ?? [:]
+        speedLimits = (try? c.decodeIfPresent([String: SpeedLimits].self, forKey: .speedLimits)) ?? [:]
     }
-}
-
-/// Bytes/s, 0 = unlimited.
-struct WebAPISpeedLimit: Codable, Equatable {
-    var download = 0
-    var upload = 0
 }
 
 /// qBittorrent-compatible Web API (WebUI API v2) for Sonarr/Radarr/Prowlarr and remote apps.
@@ -40,7 +33,7 @@ final class WebAPIServer: AppFeature {
     private(set) var status: Status = .off
 
     @ObservationIgnored private(set) weak var model: AppModel?
-    @ObservationIgnored private(set) var speedLimits: [String: WebAPISpeedLimit] = [:]
+    private(set) var speedLimits: [String: SpeedLimits] = [:]
     /// Last time each torrent moved data (qBittorrent's last_activity; Sonarr's inactive-seeding check).
     @ObservationIgnored private(set) var lastActivity: [String: Date] = [:]
     @ObservationIgnored private(set) var freeSpace: Int64 = -1
@@ -103,14 +96,15 @@ final class WebAPIServer: AppFeature {
 
     func clearPassword() { update { $0.password = nil } }
 
-    func setSpeedLimits(_ ids: [String], download: Int?, upload: Int?) {
+    /// Keep the existing storage format even when the listener is disabled.
+    func storeSpeedLimits(_ ids: Set<String>, download: Int?, upload: Int?) {
+        var next = speedLimits
         for id in ids {
-            var l = speedLimits[id] ?? WebAPISpeedLimit()
-            if let download { l.download = max(0, download) }
-            if let upload { l.upload = max(0, upload) }
-            speedLimits[id] = l == WebAPISpeedLimit() ? nil : l
-            model?.session?.setLimits(id, downloadBps: l.download, uploadBps: l.upload)
+            let limits = (next[id] ?? SpeedLimits()).updating(download: download, upload: upload)
+            next[id] = limits == SpeedLimits() ? nil : limits
         }
+        guard next != speedLimits else { return }
+        speedLimits = next
         save()
     }
 

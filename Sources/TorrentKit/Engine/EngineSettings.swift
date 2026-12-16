@@ -193,8 +193,8 @@ public struct EngineSettings: Codable, Equatable, Sendable {
             let cap = max(1, lanInternetUploadKBps)
             up = up == 0 ? cap : min(up, cap)
         }
-        set("download_rate_limit", max(0, down) * 1024)
-        set("upload_rate_limit", max(0, up) * 1024)
+        set("download_rate_limit", SpeedLimits.bytesPerSecond(kbps: down))
+        set("upload_rate_limit", SpeedLimits.bytesPerSecond(kbps: up))
         set("rate_limit_ip_overhead", false)
         // libtorrent recomputes rates on its internal tick (500 ms default); the Swarm Map's ¼ s refresh needs 250.
         set("tick_interval", fastStats ? 250 : 500)

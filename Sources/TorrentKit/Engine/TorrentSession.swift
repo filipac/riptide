@@ -235,7 +235,8 @@ public final class TorrentSession: @unchecked Sendable {
     /// app's sandbox.
     @discardableResult public func resetSavePath(_ id: String, to path: String) -> Bool { withHandle { rt_torrent_reset_save_path($0, id, path) } ?? false }
     @discardableResult public func setLimits(_ id: String, downloadBps: Int, uploadBps: Int) -> Bool {
-        withHandle { rt_torrent_set_limits($0, id, Int32(clamping: downloadBps), Int32(clamping: uploadBps)) } ?? false
+        let limits = SpeedLimits(download: downloadBps, upload: uploadBps)
+        return withHandle { rt_torrent_set_limits($0, id, Int32(limits.download), Int32(limits.upload)) } ?? false
     }
     @discardableResult public func setPeerLimits(_ id: String, maxConnections: Int, maxUploads: Int) -> Bool {
         withHandle { rt_torrent_set_peer_limits($0, id, Int32(clamping: maxConnections), Int32(clamping: maxUploads)) } ?? false

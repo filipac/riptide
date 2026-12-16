@@ -349,8 +349,11 @@ public enum WebAPIMapping {
     }
 
     static func globalLimits(_ s: EngineSettings) -> (down: Int, up: Int) {
-        if s.altSpeedEnabled { return (s.altDownloadKBps * 1024, s.altUploadKBps * 1024) }
-        return (s.downloadLimitEnabled ? s.downloadLimitKBps * 1024 : 0, s.uploadLimitEnabled ? s.uploadLimitKBps * 1024 : 0)
+        if s.altSpeedEnabled {
+            return (SpeedLimits.bytesPerSecond(kbps: s.altDownloadKBps), SpeedLimits.bytesPerSecond(kbps: s.altUploadKBps))
+        }
+        return (s.downloadLimitEnabled ? SpeedLimits.bytesPerSecond(kbps: s.downloadLimitKBps) : 0,
+                s.uploadLimitEnabled ? SpeedLimits.bytesPerSecond(kbps: s.uploadLimitKBps) : 0)
     }
 
     public static func transferInfo(_ state: WebAPIState) -> [String: WebAPIJSON] {
@@ -397,8 +400,8 @@ public enum WebAPIMapping {
 
     /// app/preferences: the subset clients read (Sonarr/Radarr check save_path, ratio limits, queueing, dht).
     public static func preferences(_ s: EngineSettings, config: WebAPIConfig) -> WebAPIJSON {
-        let limits = (down: s.downloadLimitEnabled ? s.downloadLimitKBps * 1024 : 0,
-                      up: s.uploadLimitEnabled ? s.uploadLimitKBps * 1024 : 0)
+        let limits = (down: s.downloadLimitEnabled ? SpeedLimits.bytesPerSecond(kbps: s.downloadLimitKBps) : 0,
+                      up: s.uploadLimitEnabled ? SpeedLimits.bytesPerSecond(kbps: s.uploadLimitKBps) : 0)
         let encryption = switch s.encryption {
         case .enabled: 0
         case .required: 1
@@ -407,8 +410,8 @@ public enum WebAPIMapping {
         return .object([
             "add_stopped_enabled": .bool(!s.startWhenAdded),
             "add_to_top_of_queue": false,
-            "alt_dl_limit": .int(s.altDownloadKBps * 1024),
-            "alt_up_limit": .int(s.altUploadKBps * 1024),
+            "alt_dl_limit": .int(SpeedLimits.bytesPerSecond(kbps: s.altDownloadKBps)),
+            "alt_up_limit": .int(SpeedLimits.bytesPerSecond(kbps: s.altUploadKBps)),
             "announce_to_all_tiers": true,
             "announce_to_all_trackers": false,
             "anonymous_mode": false,

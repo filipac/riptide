@@ -275,6 +275,7 @@ final class AppModel {
     var errorMessage: String?
     /// Torrents the Add Peer prompt is for (context menu, inspector Peers tab).
     var addPeerTargets: Set<String>?
+    var editingSpeedLimits: SpeedLimitSelection?
 
     let connectivity = ConnectivityMonitor()
     /// Feature modules (Features/*). They get lifecycle, tick and event hooks from here.
@@ -741,7 +742,7 @@ final class AppModel {
     private(set) var uploadPriorityActive = false
     @ObservationIgnored private var lastPriorityUpload: Date?
     /// Per-torrent upload caps currently applied for priority upload (id → bytes/s).
-    @ObservationIgnored private var priorityCaps: [String: Int] = [:]
+    private(set) var priorityCaps: [String: Int] = [:]
     @ObservationIgnored private var limitsReset = false
     /// Torrent id → the tracker's last rejection ("Unregistered torrent", …); cleared by a successful announce.
     private(set) var trackerErrors: [String: String] = [:]
@@ -858,7 +859,7 @@ final class AppModel {
             let priorityIDs = Set(priority.map(\.id))
             let others = torrents.filter { !priorityIDs.contains($0.id) }
             let busy = others.filter { transferring.contains($0.id) }.count
-            let cap = UploadPriority.perTorrentCap(budgetBps: othersBudgetKBps * 1024, activeOthers: busy)
+            let cap = UploadPriority.perTorrentCap(budgetBps: SpeedLimits.bytesPerSecond(kbps: othersBudgetKBps), activeOthers: busy)
             for t in others { caps[t.id] = cap }
         }
         guard caps != priorityCaps else { return }
@@ -872,10 +873,15 @@ final class AppModel {
         return downloadPriorityActive ? min(budget, max(1, settings.prioritizedUploadKBps)) : budget
     }
 
-    /// A torrent's limits: its own (set through the Web API) combined with a priority-upload cap.
+    /// UI and remote edits must both respect any priority cap already in effect.
+    func setSpeedLimits(_ ids: Set<String>, download: Int?, upload: Int?) {
+        features.webAPI.storeSpeedLimits(ids, download: download, upload: upload)
+        for id in ids { applyLimits(id, cap: priorityCaps[id]) }
+    }
+
     private func applyLimits(_ id: String, cap: Int?) {
-        let own = features.webAPI.speedLimits[id]
-        session?.setLimits(id, downloadBps: own?.download ?? 0, uploadBps: UploadPriority.combined(own: own?.upload ?? 0, cap: cap))
+        let limits = (features.webAPI.speedLimits[id] ?? SpeedLimits()).applying(uploadCap: cap)
+        session?.setLimits(id, downloadBps: limits.download, uploadBps: limits.upload)
     }
 
     /// libtorrent saves per-torrent limits in resume data, so caps left by a crash would come back: once per

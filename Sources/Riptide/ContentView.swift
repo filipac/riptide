@@ -61,6 +61,9 @@ struct ContentView: View {
         .sheet(isPresented: $model.showTransmissionImport) {
             TransmissionImportSheet()
         }
+        .sheet(item: $model.editingSpeedLimits) { selection in
+            SpeedLimitsSheet(selection: selection, limits: model.features.webAPI.speedLimits)
+        }
         .sheet(item: $model.editingGroup) { group in
             GroupEditorSheet(group: group)
         }

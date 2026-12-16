@@ -224,6 +224,7 @@ struct TorrentContextMenu: View {
                     Button(g.name) { model.assign(ids, to: g.id) }
                 }
             }
+            Button("Edit Speed Limits…") { model.editingSpeedLimits = SpeedLimitSelection(ids: ids) }
             // Queue order only applies to downloads: libtorrent drops finished torrents from the queue.
             let queued = ids.filter { id in model.status(id).map { $0.remaining > 0 || !$0.hasMetadata } ?? false }
             Menu("Download Queue") {

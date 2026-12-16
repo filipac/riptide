@@ -25,9 +25,14 @@ struct InspectorView: View {
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
+            } else if model.selection.count > 1 {
+                ContentUnavailableView {
+                    Label("\(model.selection.count) Torrents Selected", systemImage: "square.stack")
+                } actions: {
+                    Button("Edit Speed Limits…") { model.editingSpeedLimits = SpeedLimitSelection(ids: model.selection) }
+                }
             } else {
-                ContentUnavailableView(model.selection.isEmpty ? "No Selection" : "\(model.selection.count) Torrents Selected",
-                                       systemImage: "info.circle")
+                ContentUnavailableView("No Selection", systemImage: "info.circle")
             }
         }
     }
@@ -65,6 +70,7 @@ private struct GeneralTab: View {
                 if let done = t.completedDate { LabeledContent("Completed", value: done.formatted()) }
                 if t.isSeedMode { Text("Seeding without a prior hash check; pieces are verified as peers request them.").font(.caption).foregroundStyle(.secondary) }
             }
+            InspectorSpeedLimits(id: t.id)
             Section("Options") {
                 Picker("Group", selection: Binding(
                     get: { meta.groupID }, set: { model.assign([t.id], to: $0) })) {
