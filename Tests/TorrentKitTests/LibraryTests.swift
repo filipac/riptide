@@ -136,6 +136,13 @@ struct SettingsTests {
 }
 
 struct BencodeTests {
+    @Test func impossibleStringLengthsThrowInsteadOfOverflowing() throws {
+        for input in ["\(Int.max):x", "d1:k\(Int.max):e", "3:ab", "2"] {
+            #expect(throws: Bencode.DecodeError.self) { try Bencode.decode(Data(input.utf8)) }
+        }
+        #expect(try Bencode.decode(Data("0:".utf8)) == "")
+    }
+
     @Test func roundTrip() throws {
         let v: BValue = .dict(["a": 1, "b": .list(["x", .int(-3)]), "c": .dict(["d": "e"])])
         let encoded = Bencode.encode(v)

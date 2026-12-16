@@ -69,7 +69,7 @@ public enum Bencode {
             let start = i
             while i < b.count, b[i] != UInt8(ascii: ":") { i += 1 }
             guard i < b.count, let len = Int(String(decoding: b[start..<i], as: UTF8.self)), len >= 0,
-                  i + 1 + len <= b.count else { throw DecodeError(description: "bad string length") }
+                  len <= b.count - i - 1 else { throw DecodeError(description: "bad string length") }
             let s = Data(b[(i + 1)..<(i + 1 + len)])
             i += 1 + len
             return .bytes(s)
