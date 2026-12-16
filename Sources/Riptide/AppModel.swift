@@ -470,12 +470,13 @@ final class AppModel {
         let inspected = showInspector && selection.count == 1 ? selection.first : nil
         let tab = inspectorTab
         let wantStats = Int(Date().timeIntervalSince1970) % 2 == 0
+        let saveResume = Date().timeIntervalSince(lastResumeSave) > 300
+        if saveResume { lastResumeSave = Date() }
         let watchLAN = settings.lanUploadFirst
         let own = ownAddresses
         engineQueue.async {
             if wantStats { session.requestStats() }
-            let statuses = session.statuses()
-            let events = session.pollEvents()
+            let (statuses, events) = session.pollSnapshot(savingResumeData: saveResume)
             var details: TorrentDetails?
             if let inspected {
                 var d = TorrentDetails(id: inspected)
@@ -538,10 +539,6 @@ final class AppModel {
         }
         enforceSeedLimits()
         enforcePublicTorrents()
-        if Date().timeIntervalSince(lastResumeSave) > 300 {
-            lastResumeSave = Date()
-            session?.saveResumeData(onlyIfModified: true)
-        }
     }
 
     // RIPTIDE_DEBUG_ROWS=1: log how many table rows really change per update vs. how many

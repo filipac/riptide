@@ -339,9 +339,7 @@ final class PadModel: SwarmMapSource {
         engineQueue.async {
             // Progress survives a crash or a forced relaunch (build-ipad.sh, iPadOS killing a suspended app):
             // libtorrent writes resume files only for torrents that changed.
-            if saveResume { session.saveResumeData(onlyIfModified: true) }
-            let statuses = session.statuses()
-            _ = session.pollEvents()
+            let statuses = session.pollSnapshot(savingResumeData: saveResume).statuses
             var details: PadDetails?
             if let inspected {
                 var d = PadDetails(id: inspected)
@@ -373,8 +371,8 @@ final class PadModel: SwarmMapSource {
         guard let session else { return }
         let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
         engineQueue.async {
-            session.saveResumeData(onlyIfModified: true)
-            Thread.sleep(forTimeInterval: 1.5)  // let libtorrent write the files
+            // Resume files are written by the alert consumer. There might be no next tick.
+            _ = session.pollSnapshot(savingResumeData: true)
             DispatchQueue.main.async { MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(task) } }
         }
     }

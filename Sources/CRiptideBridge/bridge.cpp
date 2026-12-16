@@ -29,7 +29,6 @@
 #include <sys/stat.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,6 +63,9 @@ struct rt_session {
     fs::path resume_dir;
     std::mutex mu;
     std::unordered_map<std::string, lt::torrent_handle> torrents;
+    // The hash preferred by libtorrent can change when a magnet gets metadata.
+    // A handle identifies the same torrent even in the final removal alert.
+    std::map<lt::torrent_handle, std::string> ids;
     /// .torrent fields libtorrent 2.x keeps outside torrent_info (only resume data has them): for exports.
     struct extras_t { std::string comment, created_by; std::int64_t creation_date = 0; };
     std::unordered_map<std::string, extras_t> extras;
@@ -134,20 +136,26 @@ lt::torrent_handle find(rt_session *s, const char *id) {
     return it == s->torrents.end() ? lt::torrent_handle() : it->second;
 }
 
-bool is_known(rt_session *s, std::string const &id) {
+std::string active_id(rt_session *s, lt::torrent_handle const &handle) {
     std::lock_guard<std::mutex> lock(s->mu);
-    return s->torrents.count(id) > 0;
+    auto const it = s->ids.find(handle);
+    if (it == s->ids.end()) return {};
+    auto const active = s->torrents.find(it->second);
+    return active != s->torrents.end() && active->second == handle ? it->second : std::string{};
 }
 
 fs::path resume_path(rt_session *s, std::string const &id) { return s->resume_dir / (id + ".fastresume"); }
 
 void write_resume(rt_session *s, lt::save_resume_data_alert const *a) {
-    lt::info_hash_t ih = a->params.info_hashes;
-    if (!ih.has_v1() && !ih.has_v2()) ih = a->handle.info_hashes();
-    std::string const id = id_of(ih);
-    // A torrent removed while its save request was in flight must not come back.
-    if (!is_known(s, id)) return;
-    write_file_atomic(resume_path(s, id), lt::write_resume_data_buf(a->params));
+    auto const id = active_id(s, a->handle);
+    if (id.empty()) return;
+    auto const data = lt::write_resume_data_buf(a->params);
+    // Serialize the final write with removal. An old alert must never overwrite
+    // a new torrent added under the same id.
+    std::lock_guard<std::mutex> lock(s->mu);
+    auto const it = s->torrents.find(id);
+    if (it != s->torrents.end() && it->second == a->handle)
+        write_file_atomic(resume_path(s, id), data);
 }
 
 void apply_required(lt::settings_pack &p) {
@@ -352,29 +360,16 @@ void rt_session_destroy(rt_session *s) {
     if (!s) return;
     try {
         s->ses->pause();
-        std::vector<lt::torrent_handle> handles;
-        {
-            std::lock_guard<std::mutex> lock(s->mu);
-            for (auto const &kv : s->torrents) handles.push_back(kv.second);
-        }
-        int outstanding = 0;
-        for (auto const &h : handles) {
-            if (!h.is_valid()) continue;
-            h.save_resume_data(lt::torrent_handle::save_info_dict);
-            ++outstanding;
-        }
-        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (outstanding > 0 && std::chrono::steady_clock::now() < deadline) {
-            s->ses->wait_for_alert(std::chrono::milliseconds(250));
-            std::vector<lt::alert *> alerts;
-            s->ses->pop_alerts(&alerts);
-            for (lt::alert *a : alerts) {
-                if (auto const *r = lt::alert_cast<lt::save_resume_data_alert>(a)) {
-                    write_resume(s, r);
-                    --outstanding;
-                } else if (lt::alert_cast<lt::save_resume_data_failed_alert>(a)) {
-                    --outstanding;
-                }
+        // TorrentSession.close has drained all callers. Take one final snapshot per
+        // handle: pending periodic save alerts may predate the user's last changes.
+        for (auto const &[id, h] : s->torrents) {
+            try {
+                if (!h.is_valid()) continue;
+                auto const params = h.get_resume_data(lt::torrent_handle::save_info_dict);
+                if (!params.info_hashes.has_v1() && !params.info_hashes.has_v2()) continue;
+                write_file_atomic(resume_path(s, id), lt::write_resume_data_buf(params));
+            } catch (std::exception const &) {
+                // Keep the previous file and continue saving the other torrents.
             }
         }
         auto const state = lt::write_session_params_buf(s->ses->session_state(lt::session::save_dht_state),
@@ -459,7 +454,12 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
         return RT_ADD_ERROR;
     }
 
-    std::string const id = id_of(atp.ti ? atp.ti->info_hashes() : atp.info_hashes);
+    auto const hashes = atp.ti ? atp.ti->info_hashes() : atp.info_hashes;
+    std::string id = id_of(hashes);
+    // A v1 magnet that acquired hybrid metadata was originally filed by its
+    // v1 hash. Keep it only when the resume data confirms the filename.
+    if (from_resume && hashes.has_v1() && hashes.has_v2() && fs::path(p->resume_file).stem() == hex(hashes.v1))
+        id = hex(hashes.v1);
     if (out_id) std::snprintf(out_id, 41, "%s", id.c_str());
     {
         std::lock_guard<std::mutex> lock(s->mu);
@@ -518,13 +518,20 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
 
     rt_session::extras_t extras{atp.comment, atp.created_by, static_cast<std::int64_t>(atp.creation_date)};
     lt::error_code ec;
-    lt::torrent_handle h = s->ses->add_torrent(std::move(atp), ec);
-    if (ec) {
-        set_err(err, err_len, ec.message());
-        return RT_ADD_ERROR;
-    }
+    lt::torrent_handle h;
     {
         std::lock_guard<std::mutex> lock(s->mu);
+        h = s->ses->add_torrent(std::move(atp), ec);
+        if (ec) {
+            set_err(err, err_len, ec.message());
+            return RT_ADD_ERROR;
+        }
+        // libtorrent can return the existing handle for the other hash of a hybrid torrent.
+        auto const [it, inserted] = s->ids.emplace(h, id);
+        if (!inserted) {
+            if (out_id) std::snprintf(out_id, 41, "%s", it->second.c_str());
+            return RT_ADD_DUPLICATE;
+        }
         s->torrents[id] = h;
         s->extras[id] = std::move(extras);
     }
@@ -538,7 +545,8 @@ void rt_session_get_status(rt_session *s, void *ctx, rt_status_cb cb) {
         [](lt::torrent_status const &) { return true; },
         lt::torrent_handle::query_name | lt::torrent_handle::query_save_path | lt::torrent_handle::query_torrent_file);
     for (auto const &st : statuses) {
-        std::string const id = id_of(st.info_hashes);
+        auto const id = active_id(s, st.handle);
+        if (id.empty()) continue;
         std::string const error = st.errc ? st.errc.message() : std::string();
         rt_torrent_status o{};
         o.id = id.c_str();
@@ -641,10 +649,10 @@ bool rt_torrent_remove(rt_session *s, const char *id, bool delete_files) {
         h = it->second;
         s->torrents.erase(it);
         s->extras.erase(id);
+        s->ses->remove_torrent(h, delete_files ? lt::session::delete_files : lt::remove_flags_t{});
+        std::error_code ec;
+        fs::remove(resume_path(s, id), ec);
     }
-    s->ses->remove_torrent(h, delete_files ? lt::session::delete_files : lt::remove_flags_t{});
-    std::error_code ec;
-    fs::remove(resume_path(s, id), ec);
     return true;
 }
 
@@ -829,32 +837,42 @@ void rt_session_poll_events(rt_session *s, void *ctx, rt_event_cb cb) {
 
         rt_event ev{};
         std::string id, message, address;
-        auto const torrent_id = [](lt::torrent_alert const *t) { return id_of(t->handle.info_hashes()); };
+        auto const torrent_id = [s](lt::torrent_alert const *t) { return active_id(s, t->handle); };
 
         if (auto const *t = lt::alert_cast<lt::torrent_finished_alert>(a)) {
             ev.type = RT_EVENT_TORRENT_FINISHED;
             id = torrent_id(t);
+            if (id.empty()) continue;
             t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
         } else if (auto const *t = lt::alert_cast<lt::metadata_received_alert>(a)) {
             ev.type = RT_EVENT_METADATA_RECEIVED;
             id = torrent_id(t);
+            if (id.empty()) continue;
             t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
         } else if (auto const *t = lt::alert_cast<lt::torrent_removed_alert>(a)) {
             ev.type = RT_EVENT_TORRENT_REMOVED;
-            id = id_of(t->info_hashes);
+            std::lock_guard<std::mutex> lock(s->mu);
+            auto const it = s->ids.find(t->handle);
+            if (it == s->ids.end()) continue;
+            id = it->second;
+            s->ids.erase(it);
+            if (s->torrents.count(id)) continue; // already re-added
         } else if (auto const *t = lt::alert_cast<lt::torrent_error_alert>(a)) {
             ev.type = RT_EVENT_TORRENT_ERROR;
             id = torrent_id(t);
+            if (id.empty()) continue;
             message = t->error.message();
             ev.error_code = t->error.value();
         } else if (auto const *t = lt::alert_cast<lt::file_error_alert>(a)) {
             ev.type = RT_EVENT_FILE_ERROR;
             id = torrent_id(t);
+            if (id.empty()) continue;
             message = std::string(t->filename()) + ": " + t->error.message();
             ev.error_code = t->error.value();
         } else if (auto const *t = lt::alert_cast<lt::tracker_error_alert>(a)) {
             ev.type = RT_EVENT_TRACKER_ERROR;
             id = torrent_id(t);
+            if (id.empty()) continue;
             std::string const reason = t->failure_reason();
             message = reason.empty() ? t->error.message() : reason;
             address = t->tracker_url();
@@ -862,6 +880,7 @@ void rt_session_poll_events(rt_session *s, void *ctx, rt_event_cb cb) {
         } else if (auto const *t = lt::alert_cast<lt::tracker_reply_alert>(a)) {
             ev.type = RT_EVENT_TRACKER_REPLY;
             id = torrent_id(t);
+            if (id.empty()) continue;
             message = t->tracker_url();
         } else if (auto const *t = lt::alert_cast<lt::listen_succeeded_alert>(a)) {
             ev.type = RT_EVENT_LISTEN_SUCCEEDED;
@@ -896,11 +915,13 @@ void rt_session_poll_events(rt_session *s, void *ctx, rt_event_cb cb) {
         } else if (auto const *t = lt::alert_cast<lt::storage_moved_alert>(a)) {
             ev.type = RT_EVENT_STORAGE_MOVED;
             id = torrent_id(t);
+            if (id.empty()) continue;
             message = t->storage_path();
             t->handle.save_resume_data(lt::torrent_handle::save_info_dict);
         } else if (auto const *t = lt::alert_cast<lt::storage_moved_failed_alert>(a)) {
             ev.type = RT_EVENT_STORAGE_MOVE_FAILED;
             id = torrent_id(t);
+            if (id.empty()) continue;
             message = t->error.message();
         } else if (auto const *t = lt::alert_cast<lt::session_stats_alert>(a)) {
             ev.type = RT_EVENT_SESSION_STATS;

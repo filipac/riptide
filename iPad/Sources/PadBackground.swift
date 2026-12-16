@@ -87,7 +87,8 @@ final class DownloadContinuation {
     private func end(success: Bool, why: String) {
         guard let task else { return }
         PadLog.write("background: ended (\(why))")
-        if !success { model?.enteredBackground() }  // save resume data before iPadOS suspends the app
+        // Even a successful completion can be the last tick before suspension.
+        model?.enteredBackground()
         task.setTaskCompleted(success: success)
         self.task = nil
     }
