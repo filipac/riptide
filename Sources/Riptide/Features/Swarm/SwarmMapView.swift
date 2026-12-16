@@ -12,7 +12,7 @@ struct SwarmMapView: View {
     static let maxPeersPerTorrent = 14
     static let maxFocusPeers = 28
     /// Below this a connection is only keep-alives: drawn as idle.
-    static let busyRate = 1024
+    nonisolated static let busyRate = 1024
 
     let source: any SwarmMapSource
     var focus: String?

@@ -51,7 +51,7 @@ public struct PeerAddress: Equatable, Sendable {
                 var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                 if let addr = info.ai_addr,
                    getnameinfo(addr, info.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                    let text = String(cString: buffer)
+                    let text = cstr(buffer)
                     if info.ai_family == AF_INET { if !v4.contains(text) { v4.append(text) } }
                     else if !v6.contains(text) { v6.append(text) }
                 }

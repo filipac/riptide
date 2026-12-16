@@ -81,7 +81,7 @@ extension LocalNetwork {
         var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         let family = bytes.count == 4 ? AF_INET : AF_INET6
         return bytes.withUnsafeBytes { raw in
-            inet_ntop(family, raw.baseAddress, &buffer, socklen_t(buffer.count)) == nil ? nil : String(cString: buffer)
+            inet_ntop(family, raw.baseAddress, &buffer, socklen_t(buffer.count)) == nil ? nil : cstr(buffer)
         }
     }
 }
