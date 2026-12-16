@@ -47,6 +47,7 @@ typedef struct {
     const char *torrent_file;        /* path to a .torrent file, or NULL */
     const char *magnet_uri;          /* magnet link, or NULL */
     const char *resume_file;         /* .fastresume written by this bridge; other fields are ignored */
+    bool restoring_library;          /* first pass: prefer saved metadata over legacy magnet stubs */
     const char *save_path;
     int start_mode;                  /* RT_START_* */
     bool sequential;
@@ -63,7 +64,7 @@ typedef struct {
     int file_names_count;
 } rt_add_params;
 
-enum { RT_ADD_OK = 0, RT_ADD_DUPLICATE = 1, RT_ADD_ERROR = -1 };
+enum { RT_ADD_OK = 0, RT_ADD_DUPLICATE = 1, RT_ADD_DEFERRED = 2, RT_ADD_ERROR = -1 };
 /* QUEUED: started, but the queue decides when it is active. PAUSED: stopped by the user.
    FORCED: active regardless of queue limits. */
 enum { RT_START_QUEUED = 0, RT_START_PAUSED = 1, RT_START_FORCED = 2 };

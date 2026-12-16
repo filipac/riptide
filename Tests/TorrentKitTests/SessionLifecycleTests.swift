@@ -121,6 +121,68 @@ struct SessionLifecycleTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: reopened.resumeDirectory.path).isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func legacyHybridResumePairPreservesMetadataOnlyForMatchingHashes(matching: Bool) throws {
+        let root = try makeTempDir("hybrid-pair")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let payload = root.appendingPathComponent("payload.bin")
+        try Data(repeating: 1, count: 16_384).write(to: payload)
+        let file = root.appendingPathComponent("hybrid.torrent")
+        let hybridID = try TorrentSession.createTorrent(.init(source: payload, output: file))
+        let state = root.appendingPathComponent("state")
+        let full = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        var torrent = TorrentSession.AddRequest(source: .torrentFile(file), savePath: root.path)
+        torrent.startMode = .paused
+        torrent.sequential = true
+        try full.add(torrent)
+        let uri = try #require(full.magnetURI(hybridID))
+        let xt = try #require(URLComponents(string: uri)?.queryItems?.first { $0.value?.hasPrefix("urn:btih:") == true }?.value)
+        full.close()
+
+        // Earlier versions could leave the original v1-only magnet and a second, complete
+        // record under the v2 hash. The magnet still owns the group and speed settings.
+        let stub = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        var magnet = TorrentSession.AddRequest(source: .magnet("magnet:?xt=\(xt)"), savePath: root.appendingPathComponent("old").path)
+        magnet.startMode = .paused
+        let id = try stub.add(magnet).id
+        stub.close()
+        #expect(id != hybridID)
+        let stubFile = stub.resumeDirectory.appendingPathComponent("\(id).fastresume")
+        let backup = stubFile.appendingPathExtension("legacy")
+        let original = try Data(contentsOf: stubFile)
+        if !matching {
+            // Same filename, unrelated content. The filename alone must never trigger migration.
+            var value = try #require(Bencode.decode(original).dict)
+            value["info-hash"] = .bytes(Data(repeating: 0x99, count: 20))
+            try Bencode.encode(.dict(value)).write(to: stubFile)
+        }
+        let before = try Data(contentsOf: stubFile)
+        let session = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        defer { session.close() }
+        let result = session.restoreSavedTorrents()
+        #expect(result.failed.isEmpty)
+        if !matching {
+            #expect(Set(result.restored) == [hybridID, String(repeating: "9", count: 40)])
+            #expect(try Data(contentsOf: stubFile) == before)
+            #expect(!FileManager.default.fileExists(atPath: backup.path))
+            return
+        }
+        #expect(try Data(contentsOf: backup) == original)
+        #expect(result.restored == [id])
+        let status = try #require(session.statuses().first)
+        #expect(status.id == id && status.hasMetadata && status.isSequential && status.isPaused)
+        #expect(status.savePath == root.path)
+        session.close()
+
+        let reopened = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        #expect(reopened.restoreSavedTorrents().restored == [id])
+        #expect(reopened.remove(id, deleteFiles: false))
+        reopened.close()
+        let last = try TorrentSession(stateDirectory: state, settings: loopbackSettings())
+        defer { last.close() }
+        #expect(last.restoreSavedTorrents().restored.isEmpty)
+    }
+
     @Test func removingAndReaddingBeforePollingIgnoresOldAlerts() throws {
         let root = try makeTempDir("replace")
         defer { try? FileManager.default.removeItem(at: root) }

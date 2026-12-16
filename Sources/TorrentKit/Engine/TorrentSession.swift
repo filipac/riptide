@@ -112,6 +112,13 @@ public final class TorrentSession: @unchecked Sendable {
 
     @discardableResult
     public func add(_ request: AddRequest) throws -> AddResult {
+        guard let result = try add(request, restoringLibrary: false) else {
+            throw EngineError.message("The torrent could not be added.")
+        }
+        return result
+    }
+
+    private func add(_ request: AddRequest, restoringLibrary: Bool) throws -> AddResult? {
         var idBuf = [CChar](repeating: 0, count: 64)
         var err = [CChar](repeating: 0, count: 1024)
         var seedMode = false
@@ -135,6 +142,7 @@ public final class TorrentSession: @unchecked Sendable {
                                     p.torrent_file = tf
                                     p.magnet_uri = mg
                                     p.resume_file = rs
+                                    p.restoring_library = restoringLibrary
                                     p.save_path = sp
                                     p.start_mode = request.startMode.rawValue
                                     p.sequential = request.sequential
@@ -158,6 +166,7 @@ public final class TorrentSession: @unchecked Sendable {
             }
         }
         if code == Int32(RT_ADD_ERROR) { throw EngineError.message(cstr(err)) }
+        if code == Int32(RT_ADD_DEFERRED) { return nil }
         return AddResult(id: cstr(idBuf), duplicate: code == Int32(RT_ADD_DUPLICATE), usedSeedMode: seedMode)
     }
 
@@ -170,19 +179,30 @@ public final class TorrentSession: @unchecked Sendable {
         for url in files where url.pathExtension == "tmp" { try? FileManager.default.removeItem(at: url) }
         var restored: [String] = []
         var failed: [(String, String)] = []
-        for url in files where url.pathExtension == "fastresume" {
+        // A v1 magnet may have a second record with hybrid metadata in an older library.
+        // Let the bridge restore that record first, regardless of directory enumeration order.
+        let resumes = files.filter { $0.pathExtension == "fastresume" }
+        var deferred: [(URL, String)] = []
+        func restore(_ url: URL, path: String, firstPass: Bool) {
             do {
-                var path = ""
-                if let movedPath, let data = try? Data(contentsOf: url),
-                   let saved = (try? Bencode.decode(data))?["save_path"]?.string, let now = movedPath(saved), now != saved {
-                    path = now
+                guard let r = try add(AddRequest(source: .resumeFile(url), savePath: path), restoringLibrary: firstPass) else {
+                    deferred.append((url, path))
+                    return
                 }
-                let r = try add(AddRequest(source: .resumeFile(url), savePath: path))
                 if !r.duplicate { restored.append(r.id) }
             } catch {
                 failed.append((url.lastPathComponent, error.localizedDescription))
             }
         }
+        for url in resumes {
+            var path = ""
+            if let movedPath, let data = try? Data(contentsOf: url),
+               let saved = (try? Bencode.decode(data))?["save_path"]?.string, let now = movedPath(saved), now != saved {
+                path = now
+            }
+            restore(url, path: path, firstPass: resumes.count > 1)
+        }
+        for (url, path) in deferred { restore(url, path: path, firstPass: false) }
         return (restored, failed)
     }
 

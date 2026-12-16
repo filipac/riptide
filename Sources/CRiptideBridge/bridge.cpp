@@ -146,6 +146,40 @@ std::string active_id(rt_session *s, lt::torrent_handle const &handle) {
 
 fs::path resume_path(rt_session *s, std::string const &id) { return s->resume_dir / (id + ".fastresume"); }
 
+// Older versions could write a second resume record when a v1 magnet acquired
+// hybrid metadata. Only migrate an exact, verified pair in our own directory.
+bool is_magnet_stub(fs::path const &path, lt::sha1_hash const &hash) {
+    std::error_code file_error;
+    if (!fs::is_regular_file(fs::symlink_status(path, file_error))) return false;
+    std::vector<char> buf;
+    if (!read_file(path, buf)) return false;
+    lt::error_code ec;
+    auto const params = lt::read_resume_data(lt::span<char const>(buf.data(), static_cast<std::ptrdiff_t>(buf.size())), ec);
+    return !ec && !params.ti && !params.info_hashes.has_v2() && params.info_hashes.v1 == hash;
+}
+
+// Keep a v1 magnet's original id when hybrid metadata confirms its filename.
+// The first restore pass also handles pairs left behind by older versions.
+std::string resume_id(rt_session *s, rt_add_params const &p, lt::add_torrent_params const &atp) {
+    auto const hashes = atp.ti ? atp.ti->info_hashes() : atp.info_hashes;
+    auto const id = id_of(hashes);
+    if (!hashes.has_v1() || !hashes.has_v2()) return id;
+    auto const original = hex(hashes.v1);
+    auto const file = fs::path(p.resume_file);
+    if (file.stem() == original) return original;
+    if (!p.restoring_library || !atp.ti || file.filename() != resume_path(s, id).filename()) return id;
+
+    auto const stub = resume_path(s, original);
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (!is_magnet_stub(stub, hashes.v1) || !fs::equivalent(file.parent_path(), s->resume_dir)
+        || !fs::is_regular_file(fs::symlink_status(file))) return id;
+    // Keep an inactive backup and replace the old record atomically. A crash
+    // before the rename is safe to retry, and both hashes have been checked.
+    fs::copy_file(stub, stub.string() + ".legacy", fs::copy_options::skip_existing);
+    fs::rename(file, stub);
+    return original;
+}
+
 void write_resume(rt_session *s, lt::save_resume_data_alert const *a) {
     auto const id = active_id(s, a->handle);
     if (id.empty()) return;
@@ -422,6 +456,7 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
 
     lt::add_torrent_params atp;
     bool from_resume = false;
+    std::string id;
     try {
         if (p->resume_file && *p->resume_file) {
             std::vector<char> buf;
@@ -436,6 +471,8 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
                 return RT_ADD_ERROR;
             }
             from_resume = true;
+            if (p->restoring_library && !atp.ti && atp.info_hashes.has_v1() && !atp.info_hashes.has_v2())
+                return RT_ADD_DEFERRED;
         } else if (p->torrent_file && *p->torrent_file) {
             atp = lt::load_torrent_file(p->torrent_file);
         } else if (p->magnet_uri && *p->magnet_uri) {
@@ -449,17 +486,12 @@ int rt_session_add_torrent(rt_session *s, const rt_add_params *p, char *out_id, 
             set_err(err, err_len, "no torrent file, magnet link or resume file given");
             return RT_ADD_ERROR;
         }
+        id = from_resume ? resume_id(s, *p, atp) : id_of(atp.ti ? atp.ti->info_hashes() : atp.info_hashes);
     } catch (std::exception const &e) {
         set_err(err, err_len, e.what());
         return RT_ADD_ERROR;
     }
 
-    auto const hashes = atp.ti ? atp.ti->info_hashes() : atp.info_hashes;
-    std::string id = id_of(hashes);
-    // A v1 magnet that acquired hybrid metadata was originally filed by its
-    // v1 hash. Keep it only when the resume data confirms the filename.
-    if (from_resume && hashes.has_v1() && hashes.has_v2() && fs::path(p->resume_file).stem() == hex(hashes.v1))
-        id = hex(hashes.v1);
     if (out_id) std::snprintf(out_id, 41, "%s", id.c_str());
     {
         std::lock_guard<std::mutex> lock(s->mu);
