@@ -169,7 +169,7 @@ final class Notifications: AppFeature {
         NSApp.activate()
         model.openMainWindowAction?()
         guard let id, model.status(id) != nil else { return }
-        if !model.rows.contains(where: { $0.id == id }) {
+        if !model.filteredTorrents.contains(where: { $0.id == id }) {
             model.sidebarSelection = .status(.all)
             model.searchText = ""
         }

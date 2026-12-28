@@ -125,7 +125,6 @@ struct TorrentRow: Identifiable, Hashable {
     let groupColor: String?
     let queuePosition: Int        // Int.max when not queued, for sorting
     let added: Date
-    let savePath: String
     let trackerError: String
     let isComplete: Bool
     let uploaded: Int64           // rounded to 1 MB
@@ -135,12 +134,9 @@ struct TorrentRow: Identifiable, Hashable {
 
     var stateLabel: String { statusText }
 
-    let noSeeding: Bool
-
     init(_ t: TorrentStatus, group: TorrentGroup?, stoppedBySeedLimit: Bool, trackerError: String? = nil,
          noSeeding: Bool = false, priorityUpload: Bool = false, lanUpload: Bool = false,
          session: (up: Int64, down: Int64) = (0, 0)) {
-        self.noSeeding = noSeeding
         sessionUploaded = session.up / 1_048_576 * 1_048_576
         sessionDownloaded = session.down / 1_048_576 * 1_048_576
         id = t.id
@@ -177,7 +173,6 @@ struct TorrentRow: Identifiable, Hashable {
         groupColor = group?.colorHex
         queuePosition = t.queuePosition < 0 ? Int.max : t.queuePosition
         added = t.addedDate
-        savePath = t.savePath
     }
 }
 
@@ -226,7 +221,7 @@ struct PendingAdd: Identifiable {
 
 @MainActor
 @Observable
-final class AppModel {
+final class AppModel: TorrentListSource {
     static let shared = AppModel()
 
     // Persistent state
@@ -236,6 +231,8 @@ final class AppModel {
     // Engine state
     private(set) var session: TorrentSession?
     private(set) var torrents: [TorrentStatus] = []
+    /// Also wakes a visible Recently Downloaded filter when all transfer counters are stationary.
+    private(set) var listPoll: UInt64 = 0
     /// TV shows and movie collections detected from torrent names; rebuilt only when names change.
     private(set) var catalog = MediaCatalog.empty
     @ObservationIgnored private var catalogSignature = 0
@@ -524,7 +521,6 @@ final class AppModel {
         removedDuringPoll.removeAll()
         let current = removed.isEmpty ? statuses : statuses.filter { !removed.contains($0.id) }
         let sorted = current.sorted { $0.id < $1.id }
-        if debugRowChurn { measureRowChurn(old: torrents, new: sorted) }
         let previous = Dictionary(uniqueKeysWithValues: torrents.map { ($0.id, $0.activity) })
         torrents = sorted
         var names = Hasher()
@@ -557,28 +553,7 @@ final class AppModel {
         }
         enforceSeedLimits()
         enforcePublicTorrents()
-    }
-
-    // RIPTIDE_DEBUG_ROWS=1: log how many table rows really change per update vs. how many
-    // statuses change (what the table reloaded before rows carried only visible values).
-    @ObservationIgnored private let debugRowChurn = ProcessInfo.processInfo.environment["RIPTIDE_DEBUG_ROWS"] != nil
-    @ObservationIgnored private var churnSamples: [(rows: Int, statuses: Int)] = []
-
-    private func measureRowChurn(old: [TorrentStatus], new: [TorrentStatus]) {
-        let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-        var rows = 0, statuses = 0
-        for t in new {
-            guard let o = before[t.id] else { continue }
-            if o != t { statuses += 1 }
-            if TorrentRow(o, group: nil, stoppedBySeedLimit: false) != TorrentRow(t, group: nil, stoppedBySeedLimit: false) { rows += 1 }
-        }
-        churnSamples.append((rows, statuses))
-        guard churnSamples.count == 30 else { return }
-        let avgRows = Double(churnSamples.map(\.rows).reduce(0, +)) / 30
-        let avgStatuses = Double(churnSamples.map(\.statuses).reduce(0, +)) / 30
-        log(String(format: "Row churn over 30 updates: %.1f of %d rows changed per update (statuses changed: %.1f)",
-                   avgRows, new.count, avgStatuses))
-        churnSamples = []
+        listPoll &+= 1
     }
 
     private func handle(_ event: EngineEvent) {
@@ -706,7 +681,8 @@ final class AppModel {
 
     // MARK: Derived data
 
-    var rows: [TorrentRow] {
+    // Notifications need live filter membership even if every list window is parked.
+    var filteredTorrents: [TorrentStatus] {
         // Resolve the sidebar filter once per refresh. In particular, building a set of
         // tracker errors or looking up a collection inside the filter scales quadratically.
         let inView: [TorrentStatus]
@@ -730,9 +706,12 @@ final class AppModel {
             inView = torrents.filter { ids.contains($0.id) }
         case .swarmMap: inView = torrents.filter { transferring.contains($0.id) }
         }
-        let filtered = searchCache.filter(inView, query: SearchQuery(searchText)) { $0.name }
-        // Tie-break on id so equal keys (e.g. many "Seeding" rows) never swap places between updates.
-        return makeRows(filtered).sorted(using: sortOrder + [KeyPathComparator(\TorrentRow.id)])
+        return searchCache.filter(inView, query: SearchQuery(searchText)) { $0.name }
+    }
+
+    var listInput: TorrentListInput {
+        TorrentListInput(rows: makeRows(filteredTorrents), sortOrder: sortOrder,
+                         filter: sidebarSelection, search: searchText)
     }
 
     func makeRows(_ statuses: [TorrentStatus]) -> [TorrentRow] {

@@ -4,6 +4,7 @@ import TorrentKit
 
 struct TorrentTable: View {
     @Environment(AppModel.self) private var model
+    let rows: [TorrentRow]
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     /// Visible columns, order and widths; right-click the header to show or hide columns. Persisted as JSON.
     @AppStorage("tableColumns") private var savedColumns = Data()
@@ -109,7 +110,7 @@ struct TorrentTable: View {
             .customizationID("completed")
             }
         } rows: {
-            ForEach(model.rows) { row in
+            ForEach(rows) { row in
                 TableRow(row).draggable(row.id)
             }
         }

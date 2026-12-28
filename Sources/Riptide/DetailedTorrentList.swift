@@ -96,12 +96,13 @@ enum SortKey: String, CaseIterable, Identifiable {
 /// One torrent per row with room for the details the compact table hides.
 struct DetailedTorrentList: View {
     @Environment(AppModel.self) private var model
+    let rows: [TorrentRow]
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
 
     var body: some View {
         @Bindable var model = model
         List(selection: $model.selection) {
-            ForEach(model.rows) { row in
+            ForEach(rows) { row in
                 DetailedTorrentRow(row: row)
                     .tag(row.id)
                     .draggable(row.id)

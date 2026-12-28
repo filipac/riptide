@@ -6,10 +6,12 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     @State private var peerAddress = ""
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var showFilters = false
+    @State private var list = TorrentListPresentation()
 
     var body: some View {
         @Bindable var model = model
@@ -18,7 +20,10 @@ struct ContentView: View {
         GeometryReader { window in
             let narrow = window.size.width < TorrentListLayout.tableWidth
             Group {
-                if narrow {
+                if list.windowState == .closed {
+                    // A closed Window can retain its content. Release its tables until it reopens.
+                    Color.clear
+                } else if narrow {
                     VStack(spacing: 0) {
                         ActiveFilterBar()
                         library(stackInspector: true)
@@ -38,6 +43,10 @@ struct ContentView: View {
             }
         }
         .frame(minHeight: 280)
+        .background {
+            TorrentWindowReader(list: list, model: model, showingList: model.sidebarSelection != .swarmMap)
+                .frame(width: 0, height: 0)
+        }
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Filter torrents")
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for p in providers {
@@ -142,6 +151,9 @@ struct ContentView: View {
                             if let id = model.selection.first { proxy.scrollTo(id, anchor: .leading) }
                         }
                 }
+                // AppKit creates off-screen row views in response to accessibility cell queries.
+                // Keep the window discoverable and the table accessible during normal resizing.
+                .accessibilityHidden(list.windowState == .parked && !voiceOver)
             }
             if stackInspector && model.showInspector {
                 Divider()
@@ -159,9 +171,9 @@ struct ContentView: View {
     @ViewBuilder
     private var torrentList: some View {
         switch model.listMode {
-        case .compact: TorrentTable(confirmRemove: $confirmRemove)
-        case .detailed: DetailedTorrentList(confirmRemove: $confirmRemove)
-        case .grid: TorrentGrid(confirmRemove: $confirmRemove)
+        case .compact: TorrentTable(rows: list.rows, confirmRemove: $confirmRemove)
+        case .detailed: DetailedTorrentList(rows: list.rows, confirmRemove: $confirmRemove)
+        case .grid: TorrentGrid(rows: list.rows, confirmRemove: $confirmRemove)
         }
     }
 

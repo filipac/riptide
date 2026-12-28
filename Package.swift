@@ -90,6 +90,10 @@ let package = Package(
             dependencies: ["TorrentKit"],
             path: "Tests/TorrentKitTests"
         ),
+        .testTarget(
+            name: "RiptideTests",
+            dependencies: ["Riptide", "TorrentKit"]
+        ),
     ],
     cxxLanguageStandard: .cxx17
 )

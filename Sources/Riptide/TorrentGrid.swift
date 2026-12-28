@@ -5,13 +5,13 @@ import TorrentKit
 /// Grid of cards, one per torrent. Click selects, ⌘-click toggles, ⇧-click extends.
 struct TorrentGrid: View {
     @Environment(AppModel.self) private var model
+    let rows: [TorrentRow]
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     @State private var anchor: String?
 
     private let columns = [GridItem(.adaptive(minimum: 270), spacing: 12)]
 
     var body: some View {
-        let rows = model.rows
         ScrollView {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(rows) { row in
