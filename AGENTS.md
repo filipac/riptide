@@ -275,7 +275,11 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   `session_stats_alert` (payload/wire bytes, peers) every 2 s and are folded into `stats.json` (`AllTimeStats`).
   Library totals sum per-torrent lifetime counters (they include Transmission history). Transmission's own
   `stats.json` is shown read-only.
-- **List modes** (`@AppStorage("listMode")`): compact `Table`, detailed `List` rows, card `LazyVGrid`; ⌘1/⌘2/⌘3.
+- **List modes** (UserDefaults `listMode`): compact `Table`, detailed `List` rows, card `LazyVGrid` with ⌘1/⌘2/⌘3.
+  `TorrentListLayout` adapts to the measured list width. Compact switches to Detailed below 740 pt and both
+  switch to Grid below 400 pt. Only explicit choices persist. A manual choice takes effect immediately and
+  automatic sizing resumes at the next breakpoint. Below 740 pt the window puts filters in a popover.
+  When the area next to the sidebar drops below 740 pt the inspector moves under the list.
   All share `TorrentRow`, `TorrentContextMenu`, `SortKey` and `model.sortOrder`, which persists (`sortKey`,
   `sortAscending` defaults). Columns use `TableColumn(_:sortUsing: SortKey.x.natural)` so the first click sorts
   descending (text/ETA/queue ascending). Double-click opens the inspector; Show in Finder is in the context menu.
@@ -353,8 +357,9 @@ State lives in `~/Library/Application Support/Riptide/`: `settings.json`, `libra
   renamed files honoured) are added in `seed_mode` → seed instantly, pieces verified on request. Historic
   uploaded/downloaded, dates, paused state, file priorities, per-torrent ratio/idle modes and group membership carry
   over; Transmission's port is deliberately not imported. Never writes to Transmission's files.
-- **SwiftUI layout gotchas**: no `.frame(minWidth:minHeight:)` on the window root — it fought NSSplitView's column
-  minimums and AppKit aborted ("more Update Constraints in Window passes than there are views"). Status bar/banners
+- **SwiftUI layout gotchas**: keep the main window's outer `GeometryReader` and height-only minimum. A root minimum
+  width fought NSSplitView's column minimums and AppKit aborted ("more Update Constraints in Window passes than
+  there are views"). Measure panel space before adding each panel to avoid a resize loop. Status bar/banners
   have fixed heights and zero min width. `Table` takes ≤10 columns per builder block (split with `Group`).
   `GroupBox` inside a grouped `Form` clips; use `Card` (ConnectivityView.swift).
 - Text interpolation of ports must use `String(port)`/`verbatim:` or the locale prints "15.927".
