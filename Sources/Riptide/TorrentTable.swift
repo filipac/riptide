@@ -3,6 +3,25 @@ import SwiftUI
 import TorrentKit
 
 struct TorrentTable: View {
+    let list: TorrentListPresentation
+    let parked: Bool
+    @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
+    @AppStorage("tableColumns") private var legacyColumns = Data()
+    @AppStorage("compactTableLayout") private var savedLayout = Data()
+
+    var body: some View {
+        if #available(macOS 14.4, *),
+           let layout = TorrentColumnLayout.restored(native: savedLayout, legacy: legacyColumns) {
+            CompactTorrentTable(list: list, parked: parked, layout: layout,
+                                savedLayout: $savedLayout, confirmRemove: $confirmRemove)
+        } else {
+            SwiftUITorrentTable(list: list, parked: parked, confirmRemove: $confirmRemove)
+        }
+    }
+}
+
+/// Keep the original table where NSHostingMenu is unavailable or column preferences cannot be imported.
+private struct SwiftUITorrentTable: View {
     @Environment(AppModel.self) private var model
     let list: TorrentListPresentation
     let parked: Bool
