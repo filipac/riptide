@@ -2,9 +2,7 @@ import AppKit
 import SwiftUI
 import TorrentKit
 
-enum ListMode: String, CaseIterable {
-    case compact, detailed, grid
-}
+typealias ListMode = TorrentListLayout.Mode
 
 /// Sort choices for the detailed list (it has no column headers). Shares `model.sortOrder` with the table.
 enum SortKey: String, CaseIterable, Identifiable {

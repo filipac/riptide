@@ -11,8 +11,8 @@ struct RiptideApp: App {
 
     var body: some Scene {
         Window("Riptide", id: "main") {
-            // No minimum frame here: a root min size fights NSSplitView's own column minimums and
-            // AppKit aborts with an update-constraints loop. The columns define the minimum instead.
+            // ContentView adapts to the proposed size. Letting NSSplitView determine the window
+            // minimum prevents resizing down to the single-column layout.
             ContentView()
                 .environment(model)
         }
@@ -104,11 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct RiptideCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("listMode") private var listMode: ListMode = .compact
 
     var body: some Commands {
         CommandGroup(before: .sidebar) {
-            Picker("List Style", selection: $listMode) {
+            Picker("List Style", selection: Binding(get: { model.listMode }, set: { model.listMode = $0 })) {
                 Text("Compact List").tag(ListMode.compact).keyboardShortcut("1")
                 Text("Detailed List").tag(ListMode.detailed).keyboardShortcut("2")
                 Text("Grid").tag(ListMode.grid).keyboardShortcut("3")

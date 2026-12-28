@@ -3,18 +3,35 @@ import TorrentKit
 
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
+    var stacked = false
 
     var body: some View {
-        @Bindable var model = model
         VStack(spacing: 0) {
-            if model.selection.count == 1, let id = model.selection.first, let t = model.status(id) {
-                Picker("", selection: $model.inspectorTab) {
-                    ForEach(AppModel.InspectorTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            if stacked {
+                HStack {
+                    if model.selection.count == 1 {
+                        ViewThatFits(in: .horizontal) {
+                            tabs.pickerStyle(.segmented)
+                            tabs.pickerStyle(.menu)
+                        }
+                    } else {
+                        Text("Inspector").font(.headline)
+                    }
+                    Spacer(minLength: 0)
+                    Button { model.showInspector = false } label: {
+                        Label("Close Inspector", systemImage: "xmark.circle.fill")
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
                 .padding(8)
                 Divider()
+            } else if model.selection.count == 1 {
+                tabs.pickerStyle(.segmented).padding(8)
+                Divider()
+            }
+            if model.selection.count == 1, let id = model.selection.first, let t = model.status(id) {
                 Group {
                     switch model.inspectorTab {
                     case .general: GeneralTab(t: t)
@@ -35,6 +52,14 @@ struct InspectorView: View {
                 ContentUnavailableView("No Selection", systemImage: "info.circle")
             }
         }
+    }
+
+    private var tabs: some View {
+        @Bindable var model = model
+        return Picker("Inspector", selection: $model.inspectorTab) {
+            ForEach(AppModel.InspectorTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .labelsHidden()
     }
 }
 

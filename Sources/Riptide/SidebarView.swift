@@ -1,6 +1,46 @@
 import SwiftUI
 import TorrentKit
 
+/// The selected filter is still in effect when the sidebar moves into a popover.
+struct ActiveFilterBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let title {
+            HStack {
+                Label(title, systemImage: "line.3.horizontal.decrease.circle")
+                    .lineLimit(1)
+                    .help(title)
+                Spacer()
+                Button("Show All") { model.sidebarSelection = .status(.all) }
+                    .buttonStyle(.link)
+            }
+            .font(.callout)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(.bar)
+            Divider()
+        }
+    }
+
+    private var title: String? {
+        switch model.sidebarSelection {
+        case nil, .status(.all), .swarmMap: nil
+        case .status(let filter): filter.label
+        case .group(let id): model.library.groups.first { $0.id == id }?.name
+        case .ungrouped: "No Group"
+        case .tracker(let key): key.isEmpty ? "No Tracker" : model.features.trackers.displayName(key)
+        case .feature(SeedGoals.pendingKey): "Seeding goal not met"
+        case .feature(MediaTools.missingFilter): "Missing files"
+        case .feature(MediaTools.playingFilter): "Waiting to play"
+        case .feature: "Filtered"
+        case .show(let key): model.catalog.show(key)?.name
+        case .season(let key, let number): "\(model.catalog.show(key)?.name ?? key) · Season \(number)"
+        case .collection(let key): model.catalog.collection(key)?.name
+        }
+    }
+}
+
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow

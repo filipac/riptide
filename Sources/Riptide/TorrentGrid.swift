@@ -8,7 +8,7 @@ struct TorrentGrid: View {
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     @State private var anchor: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 270, maximum: 380), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 270), spacing: 12)]
 
     var body: some View {
         let rows = model.rows
@@ -56,7 +56,7 @@ struct TorrentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                Text(row.name)
+                Text(Fmt.wrappable(row.name))
                     .font(.callout.weight(.semibold))
                     .lineLimit(2)
                     .truncationMode(.middle)
@@ -69,7 +69,10 @@ struct TorrentCard: View {
 
             HStack(spacing: 6) {
                 if !row.groupName.isEmpty {
-                    Text(row.groupName).foregroundStyle(row.groupColor.map { Color(hex: $0) } ?? .secondary)
+                    Text(row.groupName)
+                        .foregroundStyle(row.groupColor.map { Color(hex: $0) } ?? .secondary)
+                        .help(row.groupName)
+                        .layoutPriority(-1)
                     Text("·").foregroundStyle(.tertiary)
                 }
                 Text(Fmt.bytes(row.size))
@@ -77,6 +80,7 @@ struct TorrentCard: View {
                 Text(Fmt.percent(row.progress)).monospacedDigit()
             }
             .font(.caption)
+            .lineLimit(1)
             .foregroundStyle(.secondary)
 
             ProgressBar(value: row.progress, tint: activityTint(row.activity))
@@ -86,6 +90,8 @@ struct TorrentCard: View {
                 Spacer()
                 speed("arrow.up", row.uploadRate, .green)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
 
             HStack(spacing: 10) {
                 stat("ratio", Fmt.ratio(row.ratio))

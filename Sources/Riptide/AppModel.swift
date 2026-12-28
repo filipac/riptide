@@ -267,6 +267,14 @@ final class AppModel {
     @ObservationIgnored private var searchCache = SearchQuery.Cache()
     /// Shared by all list modes and remembered across launches.
     var sortOrder: [KeyPathComparator<TorrentRow>] = SortKey.loadOrder() { didSet { SortKey.save(sortOrder) } }
+    var listLayout = TorrentListLayout(preferred: ListMode(rawValue: UserDefaults.standard.string(forKey: "listMode") ?? "") ?? .compact)
+    var listMode: ListMode {
+        get { listLayout.mode }
+        set {
+            listLayout.mode = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: "listMode")
+        }
+    }
     var showInspector = false   // hidden at launch; double-click a torrent or the toolbar button shows it
     var inspectorTab: InspectorTab = .general
     private(set) var details: TorrentDetails?
