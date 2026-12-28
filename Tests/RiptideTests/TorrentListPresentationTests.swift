@@ -229,5 +229,38 @@ import TorrentKit
         #expect(state(-200, 0) == .visible)
         #expect(state(999, 0, resizing: true) == .visible)
         #expect(state(100, 0, exposed: false) == .covered)
+        let sliver = CGRect(x: 999, y: 748, width: 1644, height: 1083)
+        #expect(TorrentWindowVisibility.evaluate(frame: sliver, screens: [right], exposed: true) == .parked)
+        #expect(TorrentWindowVisibility.evaluate(frame: sliver, screens: [right], exposed: true,
+                                                accessibilityActive: true) == .visible)
+        #expect(TorrentWindowVisibility.evaluate(frame: sliver, screens: [right], exposed: false,
+                                                accessibilityActive: true) == .covered)
+    }
+
+    @Test func parkedTableRetainsMountedRowsAndRestoresFromBothEnds() throws {
+        func crop(_ range: Range<Int>) throws -> ParkedTableRows {
+            try #require(ParkedTableRows(count: 72, visible: NSRange(range), height: 970, rowHeight: 24))
+        }
+        let top = try crop(0..<41)
+        #expect(top.range == 0..<40)
+        #expect(top.firstExpansion(count: 72) == nil)
+        let middle = try crop(12..<53)
+        #expect(middle.range == 13..<53)
+        #expect(middle.firstExpansion(count: 72) == 0..<53)
+        #expect(middle.firstExpansion(count: 18) == nil) // Filter changed in a second window.
+        #expect(middle.firstExpansion(count: 0) == nil)
+        let end = try crop(32..<72)
+        #expect(end.range == 32..<72)
+        #expect(end.firstExpansion(count: 72) == nil)
+        #expect(end.firstExpansion(count: 75) == 0..<72)
+    }
+
+    @Test func parkedTableSkipsSmallOrUnmeasuredViews() {
+        #expect(ParkedTableRows(count: 3, visible: NSRange(0..<3), height: 100, rowHeight: 24) == nil)
+        #expect(ParkedTableRows(count: 72, visible: NSRange(0..<0), height: 0, rowHeight: 24) == nil)
+        #expect(ParkedTableRows(count: 72, visible: NSRange(0..<40), height: 970, rowHeight: 0) == nil)
+        #expect(ParkedTableRows(count: 72, visible: NSRange(location: NSNotFound, length: 0),
+                               height: 970, rowHeight: 24) == nil)
+        #expect(ParkedTableRows(count: 18, visible: NSRange(10..<40), height: 970, rowHeight: 24) == nil)
     }
 }

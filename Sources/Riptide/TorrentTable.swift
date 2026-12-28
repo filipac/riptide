@@ -4,15 +4,22 @@ import TorrentKit
 
 struct TorrentTable: View {
     @Environment(AppModel.self) private var model
-    let rows: [TorrentRow]
+    let list: TorrentListPresentation
+    let parked: Bool
     @Binding var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     /// Visible columns, order and widths; right-click the header to show or hide columns. Persisted as JSON.
     @AppStorage("tableColumns") private var savedColumns = Data()
     @State private var columns = TableColumnCustomization<TorrentRow>()
+    @State private var viewport = TorrentTableViewport()
 
     var body: some View {
         @Bindable var model = model
-        Table(of: TorrentRow.self, selection: $model.selection, sortOrder: $model.sortOrder, columnCustomization: $columns) {
+        let rows = viewport.portion(of: list.rows)
+        let selection = Binding(get: { model.selection }, set: {
+            // Removing virtual rows from this one window must never clear another window's selection.
+            if !parked && !viewport.restoring { model.selection = $0 }
+        })
+        Table(of: TorrentRow.self, selection: selection, sortOrder: $model.sortOrder, columnCustomization: $columns) {
             // TableColumnBuilder takes at most 10 columns per block.
             Group {
             TableColumn("Name", sortUsing: SortKey.name.natural) { row in
@@ -114,6 +121,11 @@ struct TorrentTable: View {
                 TableRow(row).draggable(row.id)
             }
         }
+        .background { TorrentTableViewport.Anchor(viewport: viewport).allowsHitTesting(false) }
+        .onChange(of: parked, initial: true) { _, parked in
+            viewport.update(parked: parked, list: list, model: model)
+        }
+        .onDisappear { viewport.reset() }
         .contextMenu(forSelectionType: String.self) { ids in
             TorrentContextMenu(ids: ids, confirmRemove: $confirmRemove)
         } primaryAction: { ids in
@@ -127,6 +139,9 @@ struct TorrentTable: View {
             }
         }
         .onChange(of: columns) { _, new in
+            // SwiftUI can adjust widths as the hidden table is laid out. Save user customizations
+            // only from the displayed table, never from a park or restore pass.
+            guard !parked, !viewport.restoring, list.windowState == .visible else { return }
             if let data = try? JSONEncoder().encode(new) { savedColumns = data }
         }
     }

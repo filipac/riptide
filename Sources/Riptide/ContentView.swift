@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @State private var confirmRemove: (ids: Set<String>, deleteData: Bool)?
     @State private var peerAddress = ""
     @State private var columns = NavigationSplitViewVisibility.all
@@ -44,7 +45,8 @@ struct ContentView: View {
         }
         .frame(minHeight: 280)
         .background {
-            TorrentWindowReader(list: list, model: model, showingList: model.sidebarSelection != .swarmMap)
+            TorrentWindowReader(list: list, model: model, showingList: model.sidebarSelection != .swarmMap,
+                                accessibilityActive: voiceOver || switchControl)
                 .frame(width: 0, height: 0)
         }
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Filter torrents")
@@ -153,7 +155,7 @@ struct ContentView: View {
                 }
                 // AppKit creates off-screen row views in response to accessibility cell queries.
                 // Keep the window discoverable and the table accessible during normal resizing.
-                .accessibilityHidden(list.windowState == .parked && !voiceOver)
+                .accessibilityHidden(parked)
             }
             if stackInspector && model.showInspector {
                 Divider()
@@ -168,10 +170,12 @@ struct ContentView: View {
         }
     }
 
+    private var parked: Bool { list.windowState == .parked && !voiceOver && !switchControl }
+
     @ViewBuilder
     private var torrentList: some View {
         switch model.listMode {
-        case .compact: TorrentTable(rows: list.rows, confirmRemove: $confirmRemove)
+        case .compact: TorrentTable(list: list, parked: parked, confirmRemove: $confirmRemove)
         case .detailed: DetailedTorrentList(rows: list.rows, confirmRemove: $confirmRemove)
         case .grid: TorrentGrid(rows: list.rows, confirmRemove: $confirmRemove)
         }
